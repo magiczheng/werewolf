@@ -1,0 +1,190 @@
+import { ref, shallowRef } from 'vue';
+import { CommandError, openGameSocket } from './realtime';
+import type { ActionContext, RoomSettings, RoomState, Session } from './protocol';
+
+const origin = (import.meta.env.VITE_WW_SERVER || (import.meta.env.DEV ? 'http://127.0.0.1:3000' : '')).replace(/\/$/, '');
+const socketUrl = /^https?:\/\/[^/?#\s]+$/.test(origin) ? origin.replace(/^http/, 'ws') + '/realtime/v1' : '';
+
+interface SavedRoom {
+  session: Session | null;
+  code: string;
+  receipt: ActionContext | null;
+}
+
+export function useRoom() {
+  const key = 'ww:room:v1:' + origin;
+  const saved: Partial<SavedRoom> = uni.getStorageSync(key) || {};
+  const session = shallowRef(saved.session || null);
+  const state = shallowRef<RoomState | null>(null);
+  const status = ref<'offline' | 'connecting' | 'online'>('offline');
+  const error = ref('');
+  const feedback = ref('');
+  const busy = ref(false);
+  let lastRoom = saved.code || '';
+  let receipt = saved.receipt || null;
+  let socket: ReturnType<typeof openGameSocket> | null = null;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let backoff = 500;
+  let foreground = false;
+
+  function save() {
+    try { uni.setStorageSync(key, { session: session.value, code: lastRoom, receipt } satisfies SavedRoom); }
+    catch { /* The live connection still works if storage is unavailable. */ }
+  }
+  function clearRoom() {
+    lastRoom = '';
+    receipt = null;
+    state.value = null;
+    save();
+  }
+  function expire() {
+    session.value = null;
+    clearRoom();
+    feedback.value = '';
+    error.value = '登录已失效，请重新登录';
+  }
+  function lost(message: string) {
+    status.value = 'offline';
+    error.value = message;
+    clearTimeout(retry);
+    if (!foreground) return;
+    retry = setTimeout(connect, backoff);
+    backoff = Math.min(backoff * 2, 5000);
+  }
+
+  async function connect() {
+    clearTimeout(retry);
+    if (!foreground) return;
+    socket?.close();
+    if (!socketUrl) { error.value = '请配置游戏服务器地址'; return; }
+    status.value = 'connecting';
+    const connection = openGameSocket(socketUrl, session.value?.token || null, (data) => {
+      if (socket === connection) state.value = data;
+    }, expire, (message) => {
+      if (socket === connection) lost(message);
+    });
+    socket = connection;
+    try {
+      const authenticated = await connection.ready;
+      if (socket !== connection) return;
+      error.value = '';
+      if (session.value && !authenticated) expire();
+      if (lastRoom && authenticated) {
+        try { await connection.command('joinRoom', { code: lastRoom }); }
+        catch (err) {
+          if (!(err instanceof CommandError)) throw err;
+          if (socket !== connection) return;
+          clearRoom();
+          error.value = err.message;
+        }
+      }
+      if (socket !== connection) return;
+      if (receipt && state.value) {
+        const action = receipt;
+        const info = await connection.command<{ committed: boolean }>('actionReceipt', action);
+        if (socket !== connection) return;
+        feedback.value = info.committed ? '已确认上次操作提交成功'
+          : action.phaseId === state.value?.phaseId ? '未查到上次回执，请根据当前状态确认'
+            : '阶段已推进，请查看当前状态';
+        receipt = null;
+        save();
+      }
+      status.value = 'online';
+      backoff = 500;
+    } catch (err) {
+      if (socket !== connection) return;
+      connection.close();
+      lost(err instanceof Error ? err.message : '连接游戏服务器失败');
+    }
+  }
+
+  function resume() {
+    foreground = true;
+    backoff = 500;
+    void connect();
+  }
+  function pause() {
+    foreground = false;
+    clearTimeout(retry);
+    const old = socket;
+    socket = null;
+    old?.close();
+    status.value = 'offline';
+  }
+
+  async function run<T>(work: (connection: ReturnType<typeof openGameSocket>) => Promise<T>) {
+    if (!socket || status.value !== 'online' || busy.value) return false;
+    const connection = socket;
+    busy.value = true;
+    error.value = '';
+    feedback.value = '';
+    try { await work(connection); return true; }
+    catch (err) {
+      if (socket === connection) error.value = err instanceof Error ? err.message : '操作失败';
+      return false;
+    } finally { busy.value = false; }
+  }
+
+  function authenticate(event: 'login' | 'register', payload: { email: string; password: string; name: string }) {
+    return run(async connection => {
+      const result = await connection.command<Session>(event, payload);
+      session.value = { token: result.token, email: result.email, name: result.name, gameId: result.gameId };
+      save();
+    });
+  }
+  function enter(code: string) {
+    return run(async connection => {
+      await connection.command('joinRoom', { code });
+      lastRoom = code;
+      save();
+    });
+  }
+  function createRoom(name: string, settings: RoomSettings) {
+    return run(async connection => {
+      const { roomCode } = await connection.command<{ roomCode: string }>('createRoom', { name, settings });
+      lastRoom = roomCode;
+      save();
+    });
+  }
+
+  function action(event: string, payload: object = {}, label = '已提交', expectedPhase = state.value?.phaseId) {
+    return run(async connection => {
+      const room = state.value;
+      if (!room || room.phaseId !== expectedPhase) throw new CommandError('阶段已变化，请根据当前页面重新操作');
+      const context = {
+        roomCode: room.roomCode, gameId: room.gameId, phaseId: room.phaseId,
+        actionId: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2),
+      };
+      // Intentionally leaving does not qualify for automatic room restore.
+      const leaving = event === 'leaveRoom';
+      if (leaving) clearRoom();
+      else receipt = context;
+      save();
+      try {
+        await connection.command(event, { ...payload, _context: context });
+      } catch (err) {
+        if (err instanceof CommandError) {
+          if (leaving && session.value) { lastRoom = room.roomCode; state.value = room; }
+          receipt = null;
+          save();
+        }
+        else if (socket === connection) {
+          void connect();
+        }
+        throw err;
+      }
+      receipt = null;
+      feedback.value = label;
+      save();
+    });
+  }
+  function logout() {
+    return run(async connection => {
+      await connection.command('logout');
+      session.value = null;
+      clearRoom();
+      error.value = '';
+    });
+  }
+  return { session, state, status, feedback, error, busy, resume, pause, authenticate, enter, createRoom, action, logout };
+}

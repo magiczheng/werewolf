@@ -1,0 +1,23 @@
+{
+  "name": "狼人杀 · 月夜俱乐部",
+  "appid": "",
+  "description": "狼人杀联机样板",
+  "versionName": "0.1.0",
+  "versionCode": "1",
+  "vueVersion": "3",
+  "uniStatistics": { "enable": false },
+  "app-plus": {
+    "usingComponents": true,
+    "modules": { "Barcode": {} },
+    "distribute": {
+      "ios": {
+        "privacyDescription": { "NSCameraUsageDescription": "扫描好友分享的狼人杀房间二维码" }
+      }
+    }
+  },
+  "mp-weixin": {
+    "appid": "",
+    "usingComponents": true,
+    "setting": { "urlCheck": true }
+  }
+}

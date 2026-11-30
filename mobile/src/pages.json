@@ -1,0 +1,13 @@
+{
+  "pages": [
+    {
+      "path": "pages/room/index",
+      "style": { "navigationBarTitleText": "狼人杀" }
+    }
+  ],
+  "globalStyle": {
+    "backgroundColor": "#101d18",
+    "navigationBarBackgroundColor": "#101d18",
+    "navigationBarTextStyle": "white"
+  }
+}

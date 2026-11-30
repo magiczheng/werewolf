@@ -1,4 +1,4 @@
-// 入口：HTTP 静态服务 + 二维码接口 + Socket.IO 实时层
+// 入口：HTTP 静态服务、二维码与游戏实时连接
 import express from 'express';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -89,7 +89,7 @@ function shutdown(reason, error) {
   log(JSON.stringify({ level: error ? 'error' : 'info', event: reason, message: error?.message }));
   const exitCode = error ? 1 : 0;
   setTimeout(() => process.exit(exitCode), 5000).unref();
-  runtime.io.close(() => { db.close(); process.exit(exitCode); });
+  runtime.close().then(() => { db.close(); process.exit(exitCode); });
 }
 process.on('uncaughtException', e => shutdown('uncaught_exception', e));
 process.on('unhandledRejection', e => shutdown('unhandled_rejection', e instanceof Error ? e : new Error(String(e))));

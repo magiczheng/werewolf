@@ -31,7 +31,7 @@ export function renderHome(root, { onLogout }) {
 
   let busy = false;
   async function createRoom() {
-    if (busy) return;
+    if (busy || !settingsForm.valid) return;
     const name = nameInput.value.trim();
     if (!name) return toast('请输入昵称', true);
     busy = true;
@@ -70,23 +70,21 @@ export function renderHome(root, { onLogout }) {
       : el('form', { class: 'card glass col create-form', submit: (e) => { e.preventDefault(); createRoom(); } }, [
         el('div', { class: 'field' }, [el('label', { for: 'home-name' }, '你的昵称'), nameInput]),
         settingsForm.root,
-        el('div', { class: 'create-dock' }, [el('div', { class: 'create-dock-copy' }, [el('span', { class: 'eyebrow' }, 'READY FOR TONIGHT'), createSummary]), createBtn]),
+        createBtn,
       ]);
     return form;
   }
 
   // 板子人数不匹配时直接禁用创建按钮，而不是等他点下去再被服务端拒绝
-  const createSummary = el('span', { class: 'create-summary' }, `${initialSettings.playerCount} 人局 · ${initialSettings.judgeMode ? '法官模式' : '自动模式'}`);
   const joinBtn = el('button', { class: 'btn-primary btn-big', type: 'submit' }, '进入房间');
   const createBtn = el('button', { class: 'btn-primary btn-big', type: 'submit' }, '创建房间');
-  settingsForm.onChange = ({ ok }) => {
+  function syncCreateButton({ ok }) {
     if (ok) store.set('ww_last_settings', JSON.stringify(settingsForm.getConfig()));
-    const cfg = settingsForm.getConfig();
-    createSummary.textContent = `${cfg.playerCount} 人局 · ${cfg.judgeMode ? '法官模式' : '自动模式'}`;
-    createBtn.disabled = !ok;
+    createBtn.disabled = busy || !ok;
     createBtn.textContent = ok ? '创建房间' : '角色配置不合法';
-  };
-  settingsForm.onChange({ ok: settingsForm.valid });
+  }
+  settingsForm.onChange = syncCreateButton;
+  syncCreateButton({ ok: settingsForm.valid });
 
   root.appendChild(el('div', { class: 'view home-view view-enter' }, [
     atmosphere({ compact: true }),

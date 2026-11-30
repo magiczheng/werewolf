@@ -26,14 +26,25 @@ test('八张角色原画加载完成，桌面与手机均无横向溢出', async
   await noOverflow(page); expect(errors).toEqual([]);
 });
 
-test('常用板子、人数上限、昵称和配置记忆', async ({ page }) => {
+test('首屏建房、独立角色和规则面板、配置记忆', async ({ page }, testInfo) => {
+  if (testInfo.project.name !== 'desktop') await page.setViewportSize({ width: 390, height: 640 });
   await register(page);
-  await page.locator('.roles-disclosure > summary').click();
+  await expect(page.locator('.create-form button[type=submit]')).toBeInViewport({ ratio: 1 });
+  const settings = page.getByRole('dialog', { name: '角色与规则' });
+  await expect(settings).toBeHidden();
+  await page.getByRole('button', { name: '角色与规则' }).click();
+  await expect(settings).toBeVisible();
   await expect(page.getByRole('button', { name: '增加预言家', exact: true })).toBeDisabled();
-  await page.locator('.roles-disclosure > summary').click();
-  await page.getByRole('button', { name: '12 人经典', exact: true }).click();
+  await settings.getByRole('button', { name: '进阶规则' }).click();
+  const reveal = settings.getByRole('button', { name: '被放逐的玩家翻牌公开身份' });
+  await reveal.click();
+  await expect(reveal).toHaveAttribute('aria-pressed', 'true');
+  await settings.getByRole('button', { name: '完成' }).click();
+  await expect(settings).toBeHidden();
+  await page.getByLabel('游戏人数').selectOption('12');
   await expect(page.getByLabel('游戏人数')).toHaveValue('12');
   await page.reload(); await expect(page.getByLabel('游戏人数')).toHaveValue('12');
+  await expect(page.locator('.create-form button[type=submit]')).toBeInViewport({ ratio: 1 });
   await noOverflow(page); await createRoom(page);
   await page.locator('.lobby-details > summary').click();
   await expect(page.locator('.waiting-chip')).toHaveText('本局昵称');

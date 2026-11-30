@@ -1,4 +1,4 @@
-// Authenticated Socket.IO commands, isolated room registry, durable snapshots and bounded delivery receipts.
+// Shared game commands, room registry, durable snapshots and delivery receipts.
 import { randomInt } from 'node:crypto';
 import { isIP } from 'node:net';
 import { Server } from 'socket.io';
@@ -7,6 +7,7 @@ import { ROOM_IDLE_TTL, SKIP_ROLE_REVEAL, TRUSTED_PROXIES, MAX_ROOMS } from './c
 import { getDefaultDb } from './db.js';
 import { createAuth, sanitizeName } from './auth.js';
 import { createRoomStore, serializeRoom, restoreRoom } from './roomStore.js';
+import { initRealtime } from './realtime.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 class ClientError extends Error {}
@@ -31,6 +32,7 @@ export function initSocket(server, opts = {}) {
   const store = createRoomStore(database);
   const rooms = new Map();
   const roomSockets = new Map();
+  const connections = new Set();
   const limits = new Map();
   const takeoverNotified = new Map();
   const io = new Server(server, { maxHttpBufferSize: 32768, serveClient: true });
@@ -77,7 +79,6 @@ export function initSocket(server, opts = {}) {
     const pid = socket.data.playerId;
     const set = roomSockets.get(code);
     set?.delete(socket);
-    socket.leave(code);
     if (set?.size === 0) roomSockets.delete(code);
     socket.data.roomCode = null;
     socket.data.playerId = null;
@@ -92,13 +93,12 @@ export function initSocket(server, opts = {}) {
   function attach(socket, room, pid) {
     if (!roomSockets.has(room.code)) roomSockets.set(room.code, new Set());
     roomSockets.get(room.code).add(socket);
-    socket.join(room.code);
     socket.data.roomCode = room.code;
     socket.data.playerId = pid;
     room.setConnected(pid, true);
   }
   function invalidate(token) {
-    for (const socket of io.sockets.sockets.values()) if (socket.data.token === token) {
+    for (const socket of connections) if (socket.data.token === token) {
       detach(socket, { remove: true });
       socket.data.user = null;
       socket.data.token = null;
@@ -153,6 +153,11 @@ export function initSocket(server, opts = {}) {
       return { ok: true };
     },
     sync(socket) { const room = roomOf(socket); if (room) socket.emit('state', room.snapshot(socket.data.playerId)); return { ok: true }; },
+    actionReceipt(socket, payload) {
+      const room = requireRoom(socket);
+      const key = receiptKey(room, socket.data.user.gameId, payload);
+      return { ok: true, committed: room.receipts.has(key) };
+    },
     leaveRoom(socket) {
       const room = roomOf(socket);
       if (room?.gameStarted && !room.gameOver) throw new ClientError('对局进行中，请保留座位；离线后可重新登录回到本局');
@@ -196,7 +201,17 @@ export function initSocket(server, opts = {}) {
     },
   };
 
-  io.on('connection', socket => {
+  function receiptKey(room, playerId, context) {
+    if (!room || context.roomCode !== room.code) throw new ClientError('对局已变化，请刷新后重新操作');
+    if (typeof context.gameId !== 'string' || context.gameId.length > 80 ||
+        typeof context.actionId !== 'string' || !context.actionId.length || context.actionId.length > 80) {
+      throw new ClientError('操作编号无效');
+    }
+    return context.gameId + ':' + playerId + ':' + context.actionId;
+  }
+
+  function connect(socket) {
+    connections.add(socket);
     socket.data = { roomCode: null, playerId: null, user: null, token: socket.handshake.auth?.token || null };
     if (socket.data.token) socket.data.user = auth.authenticateToken(socket.data.token);
     let queue = Promise.resolve();
@@ -231,12 +246,12 @@ export function initSocket(server, opts = {}) {
         if (limited('event:' + user.gameId, 300)) return fail(cb, '操作过于频繁，请稍后再试');
         const room = roomOf(socket);
         const context = payload._context;
-        const contextual = !['createRoom', 'joinRoom', 'sync', 'logout'].includes(event);
+        const contextual = !['createRoom', 'joinRoom', 'sync', 'logout', 'actionReceipt'].includes(event);
         if (contextual && !context && socket.handshake.auth?.protocol === 2) return fail(cb, '缺少操作上下文，请刷新页面');
+        let key;
         if (contextual && context) {
-          if (!room || context.roomCode !== room.code) return fail(cb, '对局已变化，请刷新后重新操作');
-          if (typeof context.actionId !== 'string' || context.actionId.length > 80) return fail(cb, '操作编号无效');
-          const receipt = room.receipts.get(context.gameId + ':' + user.gameId + ':' + context.actionId);
+          key = receiptKey(room, user.gameId, context);
+          const receipt = room.receipts.get(key);
           if (receipt) { if (cb) cb(receipt); return; }
           if (context.gameId !== room.gameId) return fail(cb, '对局已变化，请刷新后重新操作');
           if (context.phaseId !== room.phaseId) return fail(cb, '阶段已变化，请根据当前页面重新操作');
@@ -251,8 +266,8 @@ export function initSocket(server, opts = {}) {
         try {
           database.transaction(() => {
             result = apply(handler(socket, payload));
-            if (contextual && context && room) {
-              room.receipts.set(context.gameId + ':' + user.gameId + ':' + context.actionId, result);
+            if (key) {
+              room.receipts.set(key, result);
               while (room.receipts.size > 256) room.receipts.delete(room.receipts.keys().next().value);
               batch.add(room);
             }
@@ -268,12 +283,11 @@ export function initSocket(server, opts = {}) {
           // Restore any changed membership after a failed transaction.
           if (socket.data.roomCode !== oldBinding.roomCode) {
             roomSockets.get(socket.data.roomCode)?.delete(socket);
-            socket.leave(socket.data.roomCode);
             socket.data.roomCode = oldBinding.roomCode;
             socket.data.playerId = oldBinding.playerId;
             if (oldBinding.roomCode) {
               if (!roomSockets.has(oldBinding.roomCode)) roomSockets.set(oldBinding.roomCode, new Set());
-              roomSockets.get(oldBinding.roomCode).add(socket); socket.join(oldBinding.roomCode);
+              roomSockets.get(oldBinding.roomCode).add(socket);
             }
           }
           throw error;
@@ -289,9 +303,12 @@ export function initSocket(server, opts = {}) {
     on('register'); on('login');
     for (const [event, handler] of Object.entries(commands)) on(event, handler);
     socket.on('disconnect', () => {
+      connections.delete(socket);
       try { detach(socket); } catch (error) { log('disconnect_failed', { roomCode: socket.data.roomCode, message: error.message }, 'error'); }
     });
-  });
+  }
+  io.on('connection', connect);
+  const closeRealtime = initRealtime(server, connect);
 
   function sweep() {
     if (closing) return;
@@ -318,5 +335,8 @@ export function initSocket(server, opts = {}) {
   }
   const timer = setInterval(sweep, 1000).unref();
   server.on('close', () => { closing = true; clearInterval(timer); });
-  return { io, rooms, roomSockets, sweep };
+  return {
+    io, rooms, roomSockets, sweep,
+    close: async () => { await closeRealtime(); await io.close(); },
+  };
 }
