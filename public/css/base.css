@@ -1102,3 +1102,17 @@ body.multi-account .game-topbar { padding-top: calc(26px + var(--safe-top)); }
 body.offline::before { animation-play-state: paused; filter: grayscale(.55); }
 body.offline #app { opacity: .82; }
 
+
+/* 全站备案信息：随正文排版，游戏底栏下方保留安全间距。 */
+.icp-footer {
+  position: relative;
+  z-index: 1;
+  padding: 16px 16px calc(24px + var(--safe-bottom, 0px));
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.icp-footer a { color: var(--ink-2, #c9cfbd); text-decoration: none; }
+.icp-footer a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.icp-footer a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+body.has-tabbar .icp-footer { padding-bottom: calc(var(--tabbar-total) + 24px); }
