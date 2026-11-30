@@ -245,24 +245,23 @@ test('房主可主动移交，其他在线成员接任后能管理房间', async
 });
 
 
-test('紧凑建房首屏保留主按钮，角色与规则可按需展开', async ({ page }) => {
+test('人数切换保持首屏，角色配置人数不符时禁止应用', async ({ page }) => {
   await register(page);
-  await expect(page.locator('.create-dock')).toBeInViewport();
-  await expect(page.locator('.roles-disclosure')).not.toHaveAttribute('open', '');
-  await expect(page.locator('.board-preview .role-preview')).toHaveCount(5);
+  const create = page.locator('.create-form button[type=submit]');
   for (const count of [12, 16, 9]) {
-    await page.getByRole('button', { name: `${count} 人经典`, exact: true }).click();
+    await page.getByLabel('游戏人数').selectOption(String(count));
     await noOverflow(page);
-    await expect(page.locator('.create-dock button')).toBeInViewport();
+    await expect(create).toBeInViewport({ ratio: 1 });
   }
-  await page.locator('.roles-disclosure > summary').click();
-  await expect(page.getByRole('button', { name: '增加白狼王', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '增加白狼王', exact: true }).click();
-  await expect(page.locator('.create-dock button')).toBeDisabled();
-  await page.getByRole('button', { name: '减少白狼王', exact: true }).click();
-  await expect(page.locator('.create-dock button')).toBeEnabled();
-  await page.locator('.rules-disclosure > summary').click();
-  await expect(page.getByRole('button', { name: '女巫首夜可自救', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '角色与规则' }).click();
+  const settings = page.getByRole('dialog', { name: '角色与规则' });
+  const done = settings.getByRole('button', { name: '完成', exact: true });
+  await settings.getByRole('button', { name: '增加白狼王', exact: true }).click();
+  await expect(done).toBeDisabled();
+  await settings.getByRole('button', { name: '减少白狼王', exact: true }).click();
+  await expect(done).toBeEnabled();
+  await settings.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(create).toBeEnabled();
   await noOverflow(page);
 });
 
