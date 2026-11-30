@@ -1116,3 +1116,5 @@ body.offline #app { opacity: .82; }
 .icp-footer a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .icp-footer a:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 body.has-tabbar .icp-footer { padding-bottom: calc(var(--tabbar-total) + 24px); }
+/* 全屏对局保留原有一屏布局，备案信息展示于登录、大厅与图鉴页。 */
+body:has(.unified-game) .icp-footer { display: none; }
