@@ -12,7 +12,7 @@ import { initRealtime } from './realtime.js';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 class ClientError extends Error {}
 
-const AUTH_EVENTS = new Set(['login', 'register']);
+const AUTH_EVENTS = new Set(['login', 'register', 'loginWeChat']);
 const normalizeIP = ip => String(ip || '').replace(/^::ffff:/, '');
 export function clientIP(socket, trustedProxies = TRUSTED_PROXIES) {
   const trusted = new Set(trustedProxies.map(normalizeIP));
@@ -293,8 +293,10 @@ export async function initSocket(server, opts) {
         if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return fail(cb, '请求格式无效');
         if (AUTH_EVENTS.has(event)) {
           const ip = clientIP(socket, opts.trustedProxies || TRUSTED_PROXIES);
-          const res = event === 'login' ? await auth.login(payload.email, payload.password, ip)
-            : await auth.register(payload.email, payload.password, payload.name, ip);
+          let res;
+          if (event === 'loginWeChat') res = await auth.loginWeChat(payload.code, ip);
+          else if (event === 'login') res = await auth.login(payload.email, payload.password, ip);
+          else res = await auth.register(payload.email, payload.password, payload.name, ip);
           if (res.error) return fail(cb, res.error);
           try {
             await ordered(async () => {

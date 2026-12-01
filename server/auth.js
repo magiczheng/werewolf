@@ -25,6 +25,7 @@ export function createAuth(db, opts = {}) {
   const maxHashing = opts.maxHashing ?? 4;
   const attempts = new Map();
   let hashing = 0;
+  let wechatPending = 0;
   let lastPrune = 0;
 
   function checkRate(key) {
@@ -94,6 +95,30 @@ export function createAuth(db, opts = {}) {
     } finally { hashing--; }
   }
 
+  async function loginWeChat(code, ip) {
+    if (!opts.exchangeWeChatCode || !opts.wechatAppId) return { error: '微信快速登录暂未开通，请使用邮箱登录' };
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(code)) return { error: '微信登录凭证无效，请重试' };
+    if (ip && !checkRate('ip:' + ip)) return RATE_ERROR;
+    if (wechatPending >= 12) return { error: '登录繁忙，请稍后重试' };
+    wechatPending++;
+    try {
+      const identity = await opts.exchangeWeChatCode(code);
+      if (identity.error) return identity;
+      const gameId = randomUUID();
+      return await transaction(db, async connection => {
+        // Unique AppID and OpenID make concurrent first logins converge on one account.
+        await connection.execute(
+          `INSERT INTO users (wechat_app_id, wechat_openid, name, game_id, created_at)
+           VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
+          [opts.wechatAppId, identity.openId, '玩家' + gameId.slice(0, 6).toUpperCase(), gameId, Date.now()]);
+        const [[user]] = await connection.execute(
+          'SELECT id, email, name, game_id FROM users WHERE wechat_app_id = ? AND wechat_openid = ?',
+          [opts.wechatAppId, identity.openId]);
+        return issue(connection, user);
+      });
+    } finally { wechatPending--; }
+  }
+
   async function authenticateToken(token) {
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return null;
     const now = Date.now();
@@ -115,6 +140,7 @@ export function createAuth(db, opts = {}) {
   return {
     register: (email, password, name, ip) => emailAuth('register', email, password, name, ip),
     login: (email, password, ip) => emailAuth('login', email, password, '', ip),
+    loginWeChat,
     authenticateToken,
     async logout(token) {
       if (token) await db.execute('DELETE FROM sessions WHERE token = ?', [token]);

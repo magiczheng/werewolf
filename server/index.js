@@ -12,6 +12,7 @@ import {
 } from './config.js';
 import { initSocket } from './socket.js';
 import { openDb } from './db.js';
+import { wechatLoginConfig, createWeChatCodeExchange } from './wechat.js';
 import { seedAndLog } from './seed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -19,6 +20,7 @@ const INDEX_HTML = path.join(__dirname, '../public/index.html');
 
 const app = express();
 const server = http.createServer(app);
+const wechat = wechatLoginConfig();
 const db = await openDb();
 
 // 测试账号列表：只在种子开启时下发给前端，供登录页做「一键切账号」。
@@ -79,7 +81,10 @@ app.get('/api/health', async (_req, res) => {
   catch (_) { res.status(503).json({ ok: false }); }
 });
 
-const runtime = await initSocket(server, { db });
+const runtime = await initSocket(server, { db, auth: {
+  wechatAppId: wechat?.appId,
+  exchangeWeChatCode: createWeChatCodeExchange(wechat),
+} });
 
 // 测试账号种子在开始监听前准备好
 if (SEED_ACCOUNTS) await seedAndLog(db);

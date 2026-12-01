@@ -1,6 +1,6 @@
 export interface Session {
   token: string;
-  email: string;
+  email: string | null;
   name: string;
   gameId: string;
 }
@@ -25,8 +25,20 @@ export interface Player {
   alive: boolean;
   connected: boolean;
   roleName: string | null;
+  role?: string | null;
+  isSheriff?: boolean;
   idiotFlipped?: boolean;
 }
+
+export interface VoteRound {
+  day: number;
+  kind: string;
+  t: number;
+  namesBySeat?: Record<number, string>;
+  ballots: { seat: number; target: number; weight: number }[];
+}
+
+export interface Announcement { id?: number; seq?: number; day?: number; text: string }
 
 export interface RoomState {
   roomCode: string;
@@ -36,10 +48,18 @@ export interface RoomState {
   day: number;
   gameStarted: boolean;
   gameOver: { winners: string } | null;
+  settings: RoomSettings;
+  host: { name: string; connected: boolean } | null;
+  canClaimHost?: boolean;
+  offlinePlayers?: { playerId: string; name: string; seat: number | null; disconnectedAt: number | null }[];
+  waiting: { playerId: string; name: string; connected: boolean }[];
+  voteHistory: VoteRound[];
+  news: Announcement[];
+  replay: Announcement[] | null;
   canStart: { ok?: boolean; error?: string };
   judge: { players?: { seat: number; roleName: string | null }[] } | null;
   phaseState: { candidates?: number[]; pkCandidates?: number[]; speakerSeat?: number; seat?: number };
-  activity: { label: string; seats: { seat: number; label: string; state: string }[] };
+  activity: { label: string; total: number; completed: number; seats: { seat: number; label: string; state: string }[] };
   players: Player[];
   me: {
     name: string;
@@ -67,6 +87,11 @@ export interface RoomState {
     canEndPhase: boolean;
     canEndSpeech: boolean;
     canShoot: boolean;
+    canBlast: boolean;
+    blastTakesVictim: boolean;
+    wolfVote: number | null;
+    wolfConfirmed?: string;
+    wolfRevote?: boolean;
     guardActed: boolean;
     guardLastTarget: number | null;
     seerHistory: { seat: number; camp: string }[];

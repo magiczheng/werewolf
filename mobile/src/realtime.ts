@@ -9,6 +9,12 @@ type Frame =
 
 export class CommandError extends Error {}
 
+function connectionMessage(error: { errMsg?: string } | undefined, fallback: string) {
+  return /not in (?:the )?domain list|合法域名|域名校验/i.test(error?.errMsg || '')
+    ? '微信未放行游戏服务器，请检查 socket 合法域名'
+    : fallback;
+}
+
 export function openGameSocket(
   url: string,
   token: string | null,
@@ -17,14 +23,32 @@ export function openGameSocket(
   onLost: (message: string) => void,
 ) {
   let stopped = false;
+  let taskCreated = false;
   let nextId = 0;
   const pending = new Map<number, { timer: ReturnType<typeof setTimeout>; done: (result: Result) => void; reject: (error: Error) => void }>();
   let readyResolve!: (authenticated: boolean) => void;
   let readyReject!: (error: Error) => void;
   const ready = new Promise<boolean>((resolve, reject) => { readyResolve = resolve; readyReject = reject; });
-  // The fail callback also requests a SocketTask on uni-app targets that support promise wrapping.
-  const task = uni.connectSocket({ url, fail: () => { void Promise.resolve().then(() => fail('无法连接游戏服务器')); } });
+  // Callbacks return a SocketTask on uni-app targets that support promise wrapping.
+  const task = uni.connectSocket({
+    url,
+    success: () => {
+      taskCreated = true;
+      if (stopped) void Promise.resolve().then(closeTask);
+    },
+    fail: error => {
+      taskCreated = false;
+      void Promise.resolve().then(() => fail(connectionMessage(error, '无法连接游戏服务器')));
+    },
+  });
   const readyTimer = setTimeout(() => fail('连接游戏服务器超时'), 8000);
+
+  function closeTask() {
+    if (!taskCreated) return;
+    taskCreated = false;
+    // Some runtimes remove the native task before delivering onError/onClose.
+    task.close({ fail: () => {} });
+  }
 
   function close(message = '连接中断，正在同步对局') {
     if (stopped) return;
@@ -36,7 +60,7 @@ export function openGameSocket(
       item.reject(new Error(message));
     }
     pending.clear();
-    task.close({});
+    closeTask();
   }
   function fail(message: string) {
     if (stopped) return;
@@ -47,9 +71,16 @@ export function openGameSocket(
     task.send({ data: JSON.stringify(frame), fail: onFailure });
   }
 
-  task.onOpen(() => { if (!stopped) send({ type: 'hello', token }, () => fail('登录握手失败')); });
-  task.onError(() => fail('游戏连接已中断'));
-  task.onClose(() => fail('游戏连接已关闭'));
+  task.onOpen(() => {
+    taskCreated = true;
+    if (stopped) closeTask();
+    else send({ type: 'hello', token }, () => fail('登录握手失败'));
+  });
+  task.onError(error => fail(connectionMessage(error, '游戏连接已中断')));
+  task.onClose(() => {
+    taskCreated = false;
+    fail('游戏连接已关闭');
+  });
   task.onMessage(({ data }) => {
     if (stopped || typeof data !== 'string') return;
     let frame: Frame;

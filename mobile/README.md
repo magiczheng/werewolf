@@ -4,11 +4,11 @@
 
 ## 本地联调
 
-在仓库根目录启动测试后端，使用独立的 SQLite 文件。
+按[根目录说明](../README.md#本地运行)启动后端，连接专用 MySQL 测试库。
 
 ```sh
 npm ci
-DB_PATH=/tmp/werewolf-mobile-dev.db npm start
+MYSQL_SOCKET_PATH=/path/to/mysql.sock MYSQL_DATABASE=werewolf_dev MYSQL_USER=werewolf MYSQL_PASSWORD='测试密码' npm start
 ```
 
 在另一个终端启动样板。
@@ -33,4 +33,10 @@ npm run dev
 | Android 与 iOS | `npm run build:app` | 生成 `dist/build/app` 资源。在 HBuilderX 导入此 CLI 工程，使用项目的 DCloud AppID 调试和打包，正式分发使用各平台的签名配置。 |
 | 浏览器预览 | `npm run build:h5` | 静态托管 `dist/build/h5`。 |
 
-当前用已有邮箱账号验证混玩。首轮真机验证顺序为入座、领身份、确认投票、锁屏恢复、断网恢复。微信登录绑定、语音播报、完整房主和法官配置、投票复盘属于后续迁移。
+## 微信快速登录
+
+在微信公众平台的「开发管理 → 开发设置」取得小程序 AppID 和 AppSecret。在后端设置 `WECHAT_APP_ID`、`WECHAT_APP_SECRET` 并重启服务。开发者工具使用同一个 AppID。保留现有游戏服务器的 **socket 合法域名**，客户端通过该连接提交一次性登录凭证，由后端通过 HTTPS 请求微信登录接口。AppSecret 只配置在服务器，构建小程序时只需要 `VITE_WW_SERVER`。
+
+首次登录会按小程序 AppID 和微信 OpenID 创建账号，后续用同一个微信号进入会恢复同一游戏身份。应用不会读取微信头像或昵称，房间昵称可在建房或加入时填写。邮箱入口可用于现有邮箱账号，微信和邮箱账号分别登录。 [微信小程序登录文档](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html)
+
+真机验证时，先用同一微信号退出再登录，确认席位身份一致，再验证入座、领身份、投票、锁屏恢复和断网重连。

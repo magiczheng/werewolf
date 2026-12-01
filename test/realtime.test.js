@@ -7,6 +7,7 @@ import { io } from 'socket.io-client';
 import { WebSocket } from 'ws';
 import { initSocket } from '../server/socket.js';
 import { createTestDb } from './support/mysql.js';
+import { createWeChatCodeExchange } from '../server/wechat.js';
 
 async function connect(url, token, t) {
   const peer = new WebSocket(url);
@@ -120,4 +121,56 @@ test('网页和新客户端同房；掉线恢复座位，已跨阶段的投票�
   assert.deepEqual(await host.command('actionReceipt', pending), { ok: true, committed: false });
   await host.close();
   await restored.close();
+});
+
+test('微信快速登录通过服务端兑换凭证，重复登录保持同一游戏身份', { timeout: 8000 }, async t => {
+  const fixture = await createTestDb();
+  const server = createServer();
+  const config = { appId: 'wx0123456789abcdef', secret: 'mock-secret' };
+  const replies = new Map([
+    ['first-code', { openid: 'player_OpenId', session_key: 'server-only' }],
+    ['second-code', { openid: 'player_OpenId' }],
+    ['other-code', { openid: 'other_OpenId' }],
+    ['expired-code', { errcode: 40163 }],
+  ]);
+  const exchangeWeChatCode = createWeChatCodeExchange(config, async url => {
+    assert.equal(url.origin + url.pathname, 'https://api.weixin.qq.com/sns/jscode2session');
+    assert.equal(url.searchParams.get('secret'), config.secret);
+    assert.equal(url.searchParams.get('appid'), config.appId);
+    assert.equal(url.searchParams.get('grant_type'), 'authorization_code');
+    return Response.json(replies.get(url.searchParams.get('js_code')) || { errcode: 40029 });
+  });
+  const runtime = await initSocket(server, { db: fixture.db, logger: false, auth: {
+    wechatAppId: config.appId, exchangeWeChatCode,
+  } });
+  t.after(async () => { await runtime.close(); await fixture.close(); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = 'ws://127.0.0.1:' + server.address().port + '/realtime/v1';
+  const [a, b] = await Promise.all([connect(url, null, t), connect(url, null, t)]);
+  const [first, second] = await Promise.all([
+    a.command('loginWeChat', { code: 'first-code', openId: 'untrusted' }),
+    b.command('loginWeChat', { code: 'second-code' }),
+  ]);
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  assert.equal(first.gameId, second.gameId);
+  assert.equal(first.name, second.name);
+  assert.equal(first.email, null);
+  assert.notEqual(first.token, second.token);
+  assert.deepEqual(Object.keys(first).sort(), ['email', 'gameId', 'name', 'ok', 'token']);
+
+  const { roomCode } = await a.command('createRoom', { settings: { playerCount: 9 } });
+  assert.equal((await a.command('sit', { seat: 1 }, { contextual: true })).ok, true);
+  const returning = await connect(url, second.token, t);
+  assert.equal((await returning.command('joinRoom', { code: roomCode })).ok, true);
+  assert.equal(returning.state.me.seat, 1);
+
+  const stranger = await connect(url, null, t);
+  assert.match((await stranger.command('loginWeChat', { code: 'expired-code' })).error, /凭证已失效/);
+  assert.match((await stranger.command('loginWeChat', { openId: 'player_OpenId' })).error, /凭证无效/);
+  const other = await stranger.command('loginWeChat', { code: 'other-code' });
+  assert.notEqual(other.gameId, first.gameId);
+  const [[{ n }]] = await fixture.db.query('SELECT COUNT(*) AS n FROM users');
+  assert.equal(n, 2);
 });

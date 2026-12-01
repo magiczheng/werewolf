@@ -125,16 +125,31 @@ export function useRoom() {
     } finally { busy.value = false; }
   }
 
-  function authenticate(event: 'login' | 'register', payload: { email: string; password: string; name: string }) {
-    return run(async connection => {
-      const result = await connection.command<Session>(event, payload);
-      session.value = { token: result.token, email: result.email, name: result.name, gameId: result.gameId };
-      save();
-    });
+  function saveSession(result: Session) {
+    session.value = { token: result.token, email: result.email, name: result.name, gameId: result.gameId };
+    save();
   }
-  function enter(code: string) {
+
+  function authenticate(event: 'login' | 'register', payload: { email: string; password: string; name: string }) {
+    return run(async connection => saveSession(await connection.command<Session>(event, payload)));
+  }
+  async function authenticateWeChat() {
+    // #ifdef MP-WEIXIN
     return run(async connection => {
-      await connection.command('joinRoom', { code });
+      const code = await new Promise<string>((resolve, reject) => {
+        uni.login({
+          provider: 'weixin',
+          success: result => result.code ? resolve(result.code) : reject(new Error('微信未返回登录凭证，请重试')),
+          fail: () => reject(new Error('微信登录未完成，请重试')),
+        });
+      });
+      saveSession(await connection.command<Session>('loginWeChat', { code }));
+    });
+    // #endif
+  }
+  function enter(code: string, name?: string) {
+    return run(async connection => {
+      await connection.command('joinRoom', { code, name });
       lastRoom = code;
       save();
     });
@@ -186,5 +201,5 @@ export function useRoom() {
       error.value = '';
     });
   }
-  return { session, state, status, feedback, error, busy, resume, pause, authenticate, enter, createRoom, action, logout };
+  return { session, state, status, feedback, error, busy, resume, pause, authenticate, authenticateWeChat, enter, createRoom, action, logout };
 }

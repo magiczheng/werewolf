@@ -7,7 +7,7 @@ import { ROLE_LIMITS, summarizeBoard } from '../../../public/js/gameRules.js';
 import type { RoomSettings } from '../protocol';
 
 const props = defineProps<{ accountName: string; disabled: boolean; busy: boolean }>();
-const emit = defineEmits<{ back: []; create: [name: string, settings: RoomSettings] }>();
+const emit = defineEmits<{ create: [name: string, settings: RoomSettings] }>();
 const boards: Record<number, Record<string, number>> = DEFAULT_BOARDS;
 const nickname = ref(props.accountName);
 const settings = ref<RoomSettings>({
@@ -60,11 +60,6 @@ function submit() {
 
 <template>
   <view class="setup">
-    <view class="setup-header">
-      <text class="setup-title">创建房间</text>
-      <button class="setup-back" :disabled="busy" @tap="emit('back')">返回</button>
-    </view>
-
     <view class="setup-card">
       <view class="setup-field">
         <text class="setup-label">你的昵称</text>
@@ -80,8 +75,8 @@ function submit() {
         <view class="setup-field">
           <text class="setup-label">主持方式</text>
           <view class="setup-segments">
-            <button :class="{ selected: !settings.judgeMode }" :disabled="busy" @tap="settings.judgeMode = false">自动</button>
-            <button :class="{ selected: settings.judgeMode }" :disabled="busy" @tap="settings.judgeMode = true">法官</button>
+            <button class="segment-btn" :class="{ selected: !settings.judgeMode }" :disabled="busy" @tap="settings.judgeMode = false">自动</button>
+            <button class="segment-btn" :class="{ selected: settings.judgeMode }" :disabled="busy" @tap="settings.judgeMode = true">法官</button>
           </view>
         </view>
       </view>
@@ -90,7 +85,7 @@ function submit() {
         <text class="setup-count">{{ board.wolves }} 狼 · {{ board.gods }} 神 · {{ board.villagers }} 民</text>
         <text class="setup-chevron">›</text>
       </button>
-      <button class="setup-primary" :disabled="disabled || !nickname.trim() || !board.valid" @tap="submit">
+      <button class="setup-primary" :class="{ 'is-disabled': disabled || !nickname.trim() || !board.valid }" :disabled="disabled || !nickname.trim() || !board.valid" @tap="submit">
         {{ busy ? '正在创建…' : '创建房间' }}
       </button>
     </view>
@@ -103,16 +98,16 @@ function submit() {
           <button class="setup-back" @tap="draft = null">取消</button>
         </view>
         <view class="setup-segments setup-tabs">
-          <button :class="{ selected: tab === 'roles' }" @tap="tab = 'roles'">角色配置</button>
-          <button :class="{ selected: tab === 'rules' }" @tap="tab = 'rules'">进阶规则</button>
+          <button class="segment-btn" :class="{ selected: tab === 'roles' }" @tap="tab = 'roles'">角色配置</button>
+          <button class="segment-btn" :class="{ selected: tab === 'rules' }" @tap="tab = 'rules'">进阶规则</button>
         </view>
         <scroll-view v-if="tab === 'roles'" class="setup-sheet-body" scroll-y>
           <view v-for="role in roleOptions" :key="role.key" class="setup-row">
-            <text>{{ role.name }}</text>
+            <view class="setup-role"><image class="setup-role-art" :src="'/static/roles/' + role.key + '.jpg'" mode="aspectFill" /><text>{{ role.name }}</text></view>
             <view class="setup-stepper">
-              <button :aria-label="'减少' + role.name" :disabled="!draft.roles[role.key]" @tap="changeRole(role.key, -1, role.limit)">−</button>
-              <text>{{ draft.roles[role.key] || 0 }}</text>
-              <button :aria-label="'增加' + role.name" :disabled="draft.roles[role.key] >= role.limit" @tap="changeRole(role.key, 1, role.limit)">+</button>
+              <button class="stepper-btn" :class="{ 'is-disabled': !draft.roles[role.key] }" :aria-label="'减少' + role.name" :disabled="!draft.roles[role.key]" @tap="changeRole(role.key, -1, role.limit)">−</button>
+              <text class="stepper-value">{{ draft.roles[role.key] || 0 }}</text>
+              <button class="stepper-btn" :class="{ 'is-disabled': draft.roles[role.key] >= role.limit }" :aria-label="'增加' + role.name" :disabled="draft.roles[role.key] >= role.limit" @tap="changeRole(role.key, 1, role.limit)">+</button>
             </view>
           </view>
         </scroll-view>
@@ -123,7 +118,7 @@ function submit() {
           </view>
         </scroll-view>
         <text v-if="!draftBoard.valid" class="setup-invalid">已配置 {{ draftBoard.total }} / {{ settings.playerCount }} 人。至少一名狼人且少于好人。</text>
-        <button class="setup-primary" :disabled="!draftBoard.valid" @tap="applySettings">完成</button>
+        <button class="setup-primary" :class="{ 'is-disabled': !draftBoard.valid }" :disabled="!draftBoard.valid" @tap="applySettings">完成</button>
       </view>
     </view>
   </view>
@@ -134,7 +129,7 @@ function submit() {
 .setup-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .setup-title { font-size: 23px; font-weight: 700; }
 .setup-back { width: auto; margin: 0; padding: 0 10px; color: #dfc483; background: transparent; font-size: 14px; }
-.setup-card { padding: 14px; border: 1px solid #495244; border-radius: 16px; background: #172820; }
+.setup-card { padding: 14px; border: 1px solid #a98b534f; border-radius: 14px; background: #172820; }
 .setup-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .setup-label { color: #c5cabb; font-size: 12px; }
 .setup-line { display: grid; grid-template-columns: 1fr 1.35fr; gap: 10px; }
@@ -142,22 +137,24 @@ function submit() {
 .setup-input { box-sizing: border-box; height: 44px; padding: 0 10px; font-size: 15px; }
 .setup-picker { display: flex; align-items: center; justify-content: space-between; }
 .setup-segments { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; }
-.setup-segments button { margin: 0; border-radius: 5px; min-width: 0; padding: 0 4px; color: #c5cabb; background: transparent; font-size: 14px; line-height: 36px; }
+.segment-btn { margin: 0; border-radius: 5px; min-width: 0; padding: 0 4px; color: #c5cabb; background: transparent; font-size: 14px; line-height: 36px; }
 .setup-segments .selected { background: #344435; color: #f3dc9c; }
 .setup-detail { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 44px; gap: 6px; margin: 0; padding: 0 10px; font-size: 13px; }
 .setup-count { color: #b4bcae; margin-left: auto; font-size: 12px; }
 .setup-chevron { color: #dfc483; font-size: 19px; }
-.setup-primary { margin: 0; min-height: 44px; line-height: 44px; width: 100%; border-radius: 9px; background: #e3c787; color: #212c20; font-size: 15px; font-weight: 650; }
-.setup-primary[disabled] { background: #28382d; color: #b1b5a4; }
+.setup-primary { margin: 0; min-height: 44px; line-height: 42px; width: 100%; border: 1px solid #e5c382; border-radius: 9px; background: linear-gradient(#edcf8d, #d6b475); color: #212c20; font-size: 15px; font-weight: 650; }
+.setup-primary.is-disabled { background: #28382d; color: #b1b5a4; }
 .setup-overlay, .setup-mask { position: fixed; inset: 0; }
 .setup-overlay { z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
 .setup-mask { background: #060d0bd1; }
 .setup-sheet { position: relative; display: flex; flex-direction: column; gap: 9px; box-sizing: border-box; width: 100%; max-width: 530px; padding: 14px 16px calc(12px + env(safe-area-inset-bottom)); border: 1px solid #536658; border-bottom: 0; border-radius: 20px 20px 0 0; background: #182a22; }
 .setup-sheet-body { height: 45vh; max-height: 380px; }
 .setup-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 44px; padding: 4px 0; border-bottom: 1px solid #3b4c40; font-size: 14px; }
+.setup-role { display: flex; align-items: center; gap: 9px; }
+.setup-role-art { width: 34px; height: 34px; border-radius: 7px; }
 .setup-stepper { display: flex; gap: 8px; align-items: center; text-align: center; }
-.setup-stepper text { min-width: 18px; }
-.setup-stepper button { margin: 0; min-width: 42px; line-height: 40px; padding: 0 10px; border: 1px solid #536658; background: #243a30; color: #f3dc9c; font-size: 16px; }
-.setup-stepper button[disabled] { color: #88968a; background: #19291f; }
+.stepper-value { min-width: 18px; }
+.stepper-btn { margin: 0; min-width: 42px; line-height: 40px; padding: 0 10px; border: 1px solid #536658; background: #243a30; color: #f3dc9c; font-size: 16px; }
+.stepper-btn.is-disabled { color: #88968a; background: #19291f; }
 .setup-invalid { font-size: 12px; color: #ffd09e; }
 </style>
