@@ -11,6 +11,7 @@ export function initRealtime(server, connect) {
       const handlers = new Map();
       const handshakeTimeout = setTimeout(() => peer.close(1008, 'Handshake required'), 5000);
       let client;
+      let ready = false;
       const send = frame => {
         if (peer.readyState !== WebSocket.OPEN) return;
         if (peer.bufferedAmount > 2 * 1024 * 1024) peer.terminate();
@@ -32,7 +33,6 @@ export function initRealtime(server, connect) {
           if (frame.type !== 'hello' || (token !== null && (typeof token !== 'string' || token.length > 128))) {
             peer.close(1008, 'Invalid handshake'); return;
           }
-          clearTimeout(handshakeTimeout);
           client = {
             request,
             handshake: { headers: request.headers, address: request.socket.remoteAddress, auth: { token, protocol: 2 } },
@@ -40,10 +40,14 @@ export function initRealtime(server, connect) {
             on(event, fn) { handlers.set(event, fn); },
             emit(event, data) { send({ type: 'event', event, data }); },
           };
-          connect(client);
-          send({ type: 'ready', authenticated: !!client.data.user });
+          void connect(client).then(authenticated => {
+            clearTimeout(handshakeTimeout);
+            ready = true;
+            send({ type: 'ready', authenticated });
+          }).catch(() => peer.close(1011, 'Session unavailable'));
           return;
         }
+        if (!ready) { peer.close(1008, 'Handshake pending'); return; }
         const { id, event, payload } = frame;
         if (frame.type !== 'command' || !Number.isSafeInteger(id) || id < 1 ||
             typeof event !== 'string' || event === 'disconnect') {

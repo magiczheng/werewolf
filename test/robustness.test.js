@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { io as createClient } from 'socket.io-client';
 import { initSocket } from '../server/socket.js';
-import { openDb } from '../server/db.js';
+import { createTestDb } from './support/mysql.js';
 import { Room, buildSettings } from '../server/engine.js';
 
 // ---------- 1. 命名冲突扫描 ----------
@@ -81,13 +81,15 @@ test('遗言阶段：遗言者点结束即推进，别人不行', () => {
 
 // ---------- 3. 事件处理器抛错不得杀掉进程 ----------
 
-test('socket 处理器抛错被隔离，进程存活且客户端收到错误应答', async () => {
+test('socket 处理器抛错被隔离，进程存活且客户端收到错误应答', async t => {
   const http = createServer();
-  initSocket(http, { db: openDb(':memory:'), auth: { rateLimit: 1000 } });
+  const fixture = await createTestDb();
+  const runtime = await initSocket(http, { db: fixture.db, auth: { rateLimit: 1000 } });
   await new Promise((r) => http.listen(0, '127.0.0.1', r));
   const baseUrl = `http://127.0.0.1:${http.address().port}`;
 
   const s = createClient(baseUrl, { transports: ['websocket'], forceNew: true });
+  t.after(async () => { s.close(); await runtime.close(); await fixture.close(); });
   await new Promise((r) => s.once('connect', r));
 
   const call = (ev, payload) => new Promise((r) => s.emit(ev, payload, r));
@@ -113,8 +115,6 @@ test('socket 处理器抛错被隔离，进程存活且客户端收到错误应�
   const health = await call('leaveRoom', {});
   assert.ok(health && !health.error, '出错之后服务必须仍能正常处理后续请求');
 
-  s.close();
-  await new Promise((r) => http.close(r));
 });
 
 test('故障演示：字段遮蔽方法确实会抛错（确认碰撞扫描测的是真问题）', () => {

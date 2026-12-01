@@ -1,40 +1,46 @@
-# 狼人杀 · 聚会助手
-#
-#   docker compose up -d --build     启动（或重建后启动）
-#   docker compose logs -f           看日志
-#   docker compose down              停止（数据保留在 ./data）
-#
-# 数据（SQLite：账号、会话）保存在**本文件旁边的 data/ 目录**，
-# 删掉容器、重建镜像都不会丢账号。
-
 services:
+  mysql:
+    image: mysql:8.4
+    network_mode: none
+    command: ["--bind-address=127.0.0.1", "--mysqlx=OFF"]
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-werewolf}
+      MYSQL_USER: ${MYSQL_USER:-werewolf}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - mysql-socket:/var/run/mysqld
+    healthcheck:
+      test: ['CMD-SHELL', 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -e "SELECT 1" >/dev/null']
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 20s
+
   werewolf:
     build: .
-    # 也可以直接用 CI 构建好的镜像（把上面的 build 注释掉，改用下面这行）：
-    # image: ghcr.io/magiczheng/werewolf:latest
-    image: werewolf-party:latest
+    image: ${APP_IMAGE:-werewolf-party:latest}
     container_name: werewolf
-
     restart: unless-stopped
-
+    depends_on:
+      mysql:
+        condition: service_healthy
     ports:
-      - "3000:3000"
-
+      - "${APP_BIND_ADDRESS:-0.0.0.0}:3000:3000"
     volumes:
-      # 关键：数据库落在 compose 文件旁的 data/ 里，而不是容器内部。
-      # 容器内路径 /app/data 与 Dockerfile 里的 DB_PATH 保持一致。
-      - ./data:/app/data
-
+      - mysql-socket:/var/run/mysqld:ro
     environment:
       PORT: 3000
-      DB_PATH: /app/data/werewolf.db
+      MYSQL_SOCKET_PATH: /var/run/mysqld/mysqld.sock
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-werewolf}
+      MYSQL_USER: ${MYSQL_USER:-werewolf}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       MAX_ROOMS: 500
-      # 若前面有反向代理，填写其精确来源 IP，允许读取转发后的真实客户端 IP：
-      # TRUSTED_PROXIES: "127.0.0.1"
 
-      # 公网部署时固定分享链接前缀（二维码里的地址），本地/局域网不需要：
-      # PUBLIC_URL: https://werewolf.example.com
-
-      # 多账号测试模式：会话按标签页隔离 + 播种测试账号 + 跳过确认身份。
-      # 正式使用不要开。
-      # MULTI_ACCOUNT: "1"
+volumes:
+  mysql-data:
+  mysql-socket:

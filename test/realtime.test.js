@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { io } from 'socket.io-client';
 import { WebSocket } from 'ws';
 import { initSocket } from '../server/socket.js';
-import { openDb } from '../server/db.js';
+import { createTestDb } from './support/mysql.js';
 
 async function connect(url, token, t) {
   const peer = new WebSocket(url);
@@ -52,14 +52,14 @@ async function connect(url, token, t) {
 }
 
 test('网页和新客户端同房；掉线恢复座位，已跨阶段的投票仍可查回执', { timeout: 8000 }, async t => {
-  const database = openDb(':memory:');
+  const fixture = await createTestDb();
   const server = createServer();
-  const runtime = initSocket(server, { db: database, logger: false });
+  const runtime = await initSocket(server, { db: fixture.db, logger: false });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = '127.0.0.1:' + server.address().port;
   const web = io('http://' + address, { reconnection: false });
-  t.after(async () => { web.close(); await runtime.close(); database.close(); });
+  t.after(async () => { web.close(); await runtime.close(); await fixture.close(); });
   await once(web, 'connect');
   let webState;
   web.on('state', s => { webState = s; });
@@ -81,11 +81,14 @@ test('网页和新客户端同房；掉线恢复座位，已跨阶段的投票�
 
   // Fill the test table and use the real role-confirm and exile-vote commands.
   const room = runtime.rooms.get(roomCode);
+  const onChange = room.onChange;
+  room.onChange = null;
   for (let seat = 3; seat <= 9; seat++) {
     room.addPlayer('fixture' + seat, '玩家' + seat);
     room.sit('fixture' + seat, seat);
     room.setConnected('fixture' + seat, true);
   }
+  room.onChange = onChange;
   assert.equal((await callWeb('startGame')).ok, true);
   assert.equal((await first.command('sync')).ok, true);
   assert.ok(first.state.me.role);
@@ -95,10 +98,12 @@ test('网页和新客户端同房；掉线恢复座位，已跨阶段的投票�
     assert.equal(first.state.private.roleReady, true);
   }
 
+  room.onChange = null;
   room._enterDayVote();
   for (const player of room.players.values()) {
     if (player.seat !== 2) assert.equal(room.exileVote(player.playerId, 0).ok, true);
   }
+  room.onChange = onChange;
   await first.command('sync');
   const pending = await first.command('exileVote', { target: 0 }, { contextual: true, noAck: true });
 

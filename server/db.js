@@ -1,41 +1,76 @@
-// SQLite 数据库：账号与会话表。聚会规模，同步 API 足够且简单。
-import fs from 'node:fs';
-import path from 'node:path';
-import Database from 'better-sqlite3';
-import { DB_PATH } from './config.js';
+import { readFileSync } from 'node:fs';
+import mysql from 'mysql2/promise';
 
-export function openDb(file) {
-  if (file !== ':memory:') {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+const schema = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    email VARCHAR(254) COLLATE utf8mb4_0900_bin UNIQUE,
+    name VARCHAR(48) NOT NULL,
+    pass_salt CHAR(32) CHARACTER SET ascii COLLATE ascii_bin,
+    pass_hash CHAR(128) CHARACTER SET ascii COLLATE ascii_bin,
+    game_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    wechat_app_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin,
+    wechat_openid VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin,
+    created_at BIGINT UNSIGNED NOT NULL,
+    UNIQUE KEY wechat_identity (wechat_app_id, wechat_openid)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    token CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    user_id INT UNSIGNED NOT NULL,
+    created_at BIGINT UNSIGNED NOT NULL,
+    last_seen BIGINT UNSIGNED NOT NULL,
+    INDEX (last_seen),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS room_snapshots (
+    code CHAR(6) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    state LONGTEXT NOT NULL,
+    updated_at BIGINT UNSIGNED NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+];
+
+export function databaseOptions(env = process.env) {
+  const options = {
+    user: env.MYSQL_USER || 'werewolf',
+    password: env.MYSQL_PASSWORD || '',
+    database: env.MYSQL_DATABASE || 'werewolf',
+  };
+  if (env.MYSQL_SOCKET_PATH) return { ...options, socketPath: env.MYSQL_SOCKET_PATH };
+  options.host = env.MYSQL_HOST || '127.0.0.1';
+  options.port = Number(env.MYSQL_PORT || 3306);
+  if (env.MYSQL_SSL === '1') {
+    options.ssl = { rejectUnauthorized: true, verifyIdentity: true };
+    if (env.MYSQL_SSL_CA_FILE) options.ssl.ca = readFileSync(env.MYSQL_SSL_CA_FILE);
   }
-  const db = new Database(file);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      email      TEXT    NOT NULL UNIQUE COLLATE NOCASE,
-      name       TEXT    NOT NULL,
-      pass_salt  TEXT    NOT NULL,
-      pass_hash  TEXT    NOT NULL,
-      game_id    TEXT    NOT NULL UNIQUE,
-      created_at INTEGER NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS sessions (
-      token      TEXT    PRIMARY KEY,
-      user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      created_at INTEGER NOT NULL,
-      last_seen  INTEGER NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS sessions_last_seen ON sessions(last_seen);
-    CREATE INDEX IF NOT EXISTS sessions_user_id ON sessions(user_id);
-  `);
-  return db;
+  if (env.MYSQL_SERVER_PUBLIC_KEY_FILE) options.serverPublicKey = readFileSync(env.MYSQL_SERVER_PUBLIC_KEY_FILE);
+  return options;
 }
 
-// 只有启动默认服务时才打开默认库，使用独立数据库的测试不触碰该文件。
-let defaultDb;
-export function getDefaultDb() {
-  return defaultDb ??= openDb(DB_PATH);
+export async function openDb(options = databaseOptions()) {
+  const pool = mysql.createPool({
+    ...options, charset: 'utf8mb4', connectionLimit: 10, queueLimit: 100,
+    connectTimeout: 5000, maxPreparedStatements: 64,
+  });
+  try {
+    for (const sql of schema) await pool.query(sql);
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
+  return pool;
+}
+
+export async function transaction(pool, work) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await work(connection);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    throw error;
+  } finally {
+    connection.release();
+  }
 }

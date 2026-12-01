@@ -3,6 +3,7 @@ import io
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import tarfile
 import tempfile
@@ -134,6 +135,27 @@ class DeploymentTests(unittest.TestCase):
         self.deployer.smoke_test.assert_called_once_with(self.image, SHA)
         self.deployer.backup.assert_not_called()
         self.assertEqual((self.root / '.env').read_text(), self.old_env)
+
+    def test_mysql_backup_only_publishes_complete_dump(self):
+        def dump(args, **options):
+            self.assertEqual(args[:6], ['docker', 'compose', 'exec', '-T', 'mysql', 'sh'])
+            self.assertIn('--single-transaction', args[-1])
+            os.write(options['stdout'].fileno(), b'-- test dump\n')
+            return m.subprocess.CompletedProcess(args, 0, stderr='')
+
+        self.deployer.backup = m.Deployer.backup.__get__(self.deployer)
+        directory = self.root / 'data' / 'backups'
+        with patch.object(m.subprocess, 'run', side_effect=dump):
+            self.deployer.backup(self.release)
+        [backup] = directory.iterdir()
+        self.assertEqual(backup.read_bytes(), b'-- test dump\n')
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+
+        failure = m.subprocess.CompletedProcess([], 1, stderr='dump failed')
+        with patch.object(m.subprocess, 'run', return_value=failure):
+            with self.assertRaisesRegex(RuntimeError, 'dump failed'):
+                self.deployer.backup(self.release)
+        self.assertEqual(list(directory.iterdir()), [backup])
 
     def test_backup_failure_never_changes_running_app(self):
         self.deployer.backup.side_effect = RuntimeError('backup failed')

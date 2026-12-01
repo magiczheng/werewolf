@@ -17,12 +17,34 @@ jobs:
   # 先跑测试：镜像构建不便宜，没必要为了一片红的提交产出镜像
   test:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: werewolf-ci
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 33316:3306
+        options: >-
+          --health-cmd="MYSQL_PWD=werewolf-ci mysql --protocol=TCP -h 127.0.0.1 -u root -e 'SELECT 1'"
+          --health-interval=5s
+          --health-timeout=4s
+          --health-retries=20
+    env:
+      TEST_MYSQL_PORT: '33316'
+      TEST_MYSQL_PASSWORD: werewolf-ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
+      - name: 读取测试数据库公钥
+        env:
+          MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: |
+          docker exec "$MYSQL_CONTAINER" cat /var/lib/mysql/public_key.pem > "$RUNNER_TEMP/werewolf-mysql-public.pem"
+          echo "TEST_MYSQL_SERVER_PUBLIC_KEY_FILE=$RUNNER_TEMP/werewolf-mysql-public.pem" >> "$GITHUB_ENV"
       - run: npm ci
       - run: npm run version:check
       - run: npm test 2>&1 | tee npm-test.log
@@ -99,6 +121,6 @@ jobs:
           build-args: |
             VCS_REF=${{ github.sha }}
             BUILD_DATE=${{ steps.version.outputs.date }}
-          # 复用上一次构建的层，原生模块那一层不用每次重编
+          # 复用上一次构建的依赖层
           cache-from: type=gha
           cache-to: type=gha,mode=max

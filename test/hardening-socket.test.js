@@ -3,20 +3,22 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { io } from 'socket.io-client';
 import { initSocket, clientIP } from '../server/socket.js';
-import { openDb } from '../server/db.js';
+import { createTestDb } from './support/mysql.js';
+import { createRoomStore } from '../server/roomStore.js';
 
 async function fixture(t, opts = {}) {
-  const database = opts.db || openDb(':memory:');
+  const fixture = await createTestDb();
+  const database = fixture.db;
   const clients = [];
   const services = new Set();
   async function start() {
     const http = createServer();
-    const runtime = initSocket(http, { db: database, auth: { rateLimit: 1000 }, logger: false, ...opts });
+    const runtime = await initSocket(http, { db: database, auth: { rateLimit: 1000 }, logger: false, ...opts });
     await new Promise(resolve => http.listen(0, '127.0.0.1', resolve));
     const service = { ...runtime, http, url: `http://127.0.0.1:${http.address().port}` };
     services.add(service); return service;
   }
-  async function stop(service) { await new Promise(resolve => service.io.close(resolve)); services.delete(service); }
+  async function stop(service) { await service.close(); services.delete(service); }
   let service = await start();
   async function connect(auth = {}) {
     const socket = io(service.url, { transports: ['websocket'], forceNew: true, auth, reconnection: false });
@@ -29,7 +31,7 @@ async function fixture(t, opts = {}) {
   const register = async c => {
     id++; return call(c, 'register', { email: `hardening${id}@test.dev`, password: 'secret123', name: '成员' + id });
   };
-  t.after(async () => { clients.forEach(c => c.socket.close()); for (const s of services) await stop(s); if (!opts.db) database.close(); });
+  t.after(async () => { clients.forEach(c => c.socket.close()); for (const s of services) await stop(s); await fixture.close(); });
   return { connect, register, get runtime() { return service; }, database,
     async restart() { await stop(service); service = await start(); } };
 }
@@ -55,6 +57,27 @@ test('换房失败保留原房间绑定；成功切房会释放旧大厅名额',
   roomB.gameStarted = false;
   assert.equal((await call(a.c, 'joinRoom', { code: b.code, name: '新的昵称' })).ok, true);
   assert.equal(a.c.state.me.name, '新的昵称'); assert.equal(f.runtime.rooms.has(a.code), false);
+});
+
+test('换房中写入失败时，旧房间和座位随 MySQL 事务一起恢复', async t => {
+  const f = await fixture(t);
+  const from = await create(f);
+  const to = await create(f);
+  assert.equal((await call(from.c, 'sit', { seat: 2 })).ok, true);
+  await f.database.query(
+    "CREATE TRIGGER reject_room_update BEFORE UPDATE ON room_snapshots FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'simulated failure'");
+  assert.match((await call(from.c, 'joinRoom', { code: to.code })).error, /服务器内部错误/);
+
+  await call(from.c, 'sync');
+  assert.equal(from.c.state.roomCode, from.code);
+  assert.equal(from.c.state.me.seat, 2);
+  assert.equal(f.runtime.rooms.get(to.code).players.has(from.account.gameId), false);
+  const saved = (await createRoomStore(f.database).load()).find(room => room.code === from.code);
+  assert.equal(saved.players.get(from.account.gameId).seat, 2);
+
+  await f.database.query('DROP TRIGGER reject_room_update');
+  assert.equal((await call(from.c, 'joinRoom', { code: to.code })).ok, true);
+  assert.equal(f.runtime.rooms.has(from.code), false);
 });
 
 test('同账号关闭一个标签页不会让另一条在线连接变成离线', async t => {
@@ -96,7 +119,7 @@ test('重启恢复对局身份、投票和回执，重复请求不会再次执�
   await call(c, 'sit', { seat: 2, _context: context(c) });
   const room = f.runtime.rooms.get(code);
   room.players.get(account.gameId).role = 'seer'; room.gameStarted = true; room.phase = 'nightSeer';
-  room.night = { day: 1, wolfVotes: {}, seerTarget: null }; room.pendingDay = [{ type: 'hunterShoot', seat: 3 }]; room.touch();
+  room.night = { day: 1, wolfVotes: {}, seerTarget: null }; room.pendingDay = [{ type: 'hunterShoot', seat: 3 }]; await createRoomStore(f.database).save(room);
   await f.restart();
   const again = await f.connect({ token: account.token, protocol: 2 });
   assert.equal((await call(again, 'joinRoom', { code })).ok, true);
@@ -108,10 +131,10 @@ test('重启恢复对局身份、投票和回执，重复请求不会再次执�
 
 test('存档写入失败时回滚内存，客户端不会收到虚假的成功状态', async t => {
   const f = await fixture(t); const { c, code } = await create(f);
-  f.database.exec("CREATE TRIGGER reject_snapshot BEFORE INSERT ON room_snapshots BEGIN SELECT RAISE(ABORT, 'SQLITE simulated failure'); END");
+  await f.database.query("CREATE TRIGGER reject_snapshot BEFORE INSERT ON room_snapshots FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'simulated failure'");
   assert.ok((await call(c, 'sit', { seat: 1 })).error);
   assert.equal(f.runtime.rooms.get(code).players.get(c.state.me.playerId).seat, null);
-  f.database.exec('DROP TRIGGER reject_snapshot');
+  await f.database.query('DROP TRIGGER reject_snapshot');
   assert.equal((await call(c, 'sit', { seat: 1 })).ok, true);
 });
 
@@ -139,11 +162,13 @@ test('创建限额按账号统计，重新建立连接不能绕过', async t => 
 test('空闲回收不会删除仍有连接的房间，完全离线后同步清理存档', async t => {
   const f = await fixture(t); const { c, code } = await create(f);
   const old = Date.now() - 6 * 60 * 60 * 1000;
-  f.runtime.rooms.get(code).lastActive = old; f.runtime.sweep(); assert.equal(f.runtime.rooms.has(code), true);
+  f.runtime.rooms.get(code).lastActive = old; await f.runtime.sweep(); assert.equal(f.runtime.rooms.has(code), true);
   f.runtime.io.sockets.sockets.get(c.socket.id).disconnect(true);
-  f.runtime.rooms.get(code).lastActive = old; f.runtime.sweep();
+  await f.runtime.sweep();
+  f.runtime.rooms.get(code).lastActive = old; await f.runtime.sweep();
   assert.equal(f.runtime.rooms.has(code), false); assert.equal(f.runtime.roomSockets.has(code), false);
-  assert.equal(f.database.prepare('SELECT count(*) AS n FROM room_snapshots WHERE code = ?').get(code).n, 0);
+  const [[{ n }]] = await f.database.execute('SELECT count(*) AS n FROM room_snapshots WHERE code = ?', [code]);
+  assert.equal(n, 0);
 });
 
 test('回到大厅的重复请求仍返回原回执，不会再次重置新对局', async t => {
@@ -157,13 +182,14 @@ test('回到大厅的重复请求仍返回原回执，不会再次重置新对�
 test('重启恢复旧 PK 存档：合资格玩家已投齐时自动结算，不等待 PK 玩家', async t => {
   const f = await fixture(t); const { c, code } = await create(f);
   const room = f.runtime.rooms.get(code);
+  room.onChange = null;
   room.sit(c.state.me.playerId, 1);
   for (let seat = 2; seat <= 9; seat++) { room.addPlayer('legacy' + seat, '玩家' + seat); room.sit('legacy' + seat, seat); }
   room.start();
   room.phase = 'votePk'; room.phaseState = { pkCandidates: [1, 2] };
   room.voteState = { votes: new Map(), pkCandidates: [1, 2] };
   for (let seat = 3; seat <= 9; seat++) room.voteState.votes.set('legacy' + seat, 0);
-  room.touch(); await f.restart();
+  await createRoomStore(f.database).save(room); await f.restart();
   const restored = f.runtime.rooms.get(code);
   assert.ok(restored.phase.startsWith('night'));
   assert.equal(restored.voteHistory.at(-1).kind, '放逐 PK');

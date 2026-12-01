@@ -4,24 +4,25 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { io as createClient } from 'socket.io-client';
 import { initSocket } from '../server/socket.js';
-import { openDb } from '../server/db.js';
+import { createTestDb } from './support/mysql.js';
 
 const NIGHT_PHASES = ['nightGuard', 'nightWolves', 'nightWitch', 'nightSeer'];
 const isNight = (ph) => NIGHT_PHASES.includes(ph);
 
 // ---------- 服务端 ----------
-let server, baseUrl;
+let runtime, fixture, baseUrl;
 test.before(async () => {
   const http = createServer();
-  // 内存库隔离测试数据；注册限频放宽（限频逻辑在 auth 单测里覆盖）
-  initSocket(http, { db: openDb(':memory:'), auth: { rateLimit: 1000 } });
+  // 使用独立测试库；注册限频由 auth 单测覆盖。
+  fixture = await createTestDb();
+  runtime = await initSocket(http, { db: fixture.db, auth: { rateLimit: 1000 } });
   await new Promise((r) => http.listen(0, '127.0.0.1', r));
-  server = http;
   baseUrl = `http://127.0.0.1:${http.address().port}`;
 });
 test.after(async () => {
   for (const c of allClients) { try { c.s.close(); } catch (_e) { /* 已关闭 */ } }
-  if (server) await new Promise((r) => server.close(r));
+  await runtime?.close();
+  await fixture?.close();
 });
 
 // ---------- 客户端工具 ----------

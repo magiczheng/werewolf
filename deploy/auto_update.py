@@ -223,11 +223,24 @@ class Deployer:
 
     def backup(self, release):
         directory = self.root / 'data' / 'backups'
-        directory.mkdir(mode=0o750, exist_ok=True)
-        os.chown(directory, 1000, 1000)
-        filename = f"before-{release['revision'][:12]}-{int(time.time())}.sqlite"
-        code = "import Database from 'better-sqlite3'; const db=new Database(process.env.DB_PATH,{readonly:true,fileMustExist:true}); await db.backup(process.argv[1]); db.close();"
-        self.command(['docker', 'compose', 'exec', '-T', 'werewolf', 'node', '--input-type=module', '-e', code, '--', '/app/data/backups/' + filename])
+        directory.mkdir(mode=0o750, parents=True, exist_ok=True)
+        filename = f"before-{release['revision'][:12]}-{time.time_ns()}.sql"
+        with tempfile.NamedTemporaryFile(dir=directory, prefix='.mysql-', delete=False) as output:
+            temporary = Path(output.name)
+            try:
+                result = subprocess.run(
+                    ['docker', 'compose', 'exec', '-T', 'mysql', 'sh', '-ec',
+                     'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysqldump --user="$MYSQL_USER" '
+                     '--single-transaction --quick --no-tablespaces --set-gtid-purged=OFF "$MYSQL_DATABASE"'],
+                    cwd=self.root, stdout=output, stderr=subprocess.PIPE, text=True, timeout=180,
+                )
+                if result.returncode or output.tell() == 0:
+                    raise RuntimeError(f'MySQL backup failed: {result.stderr[-1500:]}')
+                output.flush()
+                os.fsync(output.fileno())
+                os.replace(temporary, directory / filename)
+            finally:
+                temporary.unlink(missing_ok=True)
         log('database_backed_up', file=filename)
 
     def activate(self, release, image):
@@ -241,7 +254,7 @@ class Deployer:
         new_env = re.sub(r'^APP_IMAGE=.*$', lambda _: 'APP_IMAGE=' + image['image'], previous_env, flags=re.M)
         atomic_write(env_path, new_env)
         try:
-            self.command(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '90'], timeout=120)
+            self.command(['docker', 'compose', 'up', '-d', '--no-build', '--wait', '--wait-timeout', '90'], timeout=120)
             self.check_health(release['revision'])
         except Exception as error:
             atomic_write(env_path, previous_env)
@@ -249,7 +262,7 @@ class Deployer:
             state['last_failure'] = str(error)
             self.save_state(state)
             try:
-                self.command(['docker', 'compose', 'up', '-d', '--wait', '--wait-timeout', '90'], timeout=120)
+                self.command(['docker', 'compose', 'up', '-d', '--no-build', '--wait', '--wait-timeout', '90'], timeout=120)
                 self.check_health()
             except Exception:
                 log('rollback_failed', release=release['key'])

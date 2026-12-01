@@ -35,7 +35,7 @@
 
 ## 技术栈
 
-- Node.js + Express + Socket.IO（单服务器、SQLite 保存对局、账号与会话）
+- Node.js + Express + Socket.IO（单服务器、MySQL 保存对局、账号与会话）
 - 纯原生前端（ES Modules），**零构建步骤**，Socket.IO 客户端由服务端内置提供（不依赖 CDN，可离线）
 - 月夜森林深色主题；**不加载任何 Web 字体**——中文字体动辄数 MB，与「离线可用」冲突，改用精调系统字体栈
 - PWA：可添加到主屏幕、独立窗口显示、刘海与手势条安全区适配
@@ -43,16 +43,14 @@
 
 ## 本地运行
 
-要求 Node.js ≥ 22。
+要求 Node.js ≥ 22 和 MySQL 8.4。先在 MySQL 中创建一个空库和应用用户，授予该用户该库内的建表、读写权限。
 
 ```bash
-npm install
-npm start          # 启动，默认 http://localhost:3000
-# 开发热重载：npm run dev
-# 跑测试：      npm test
+npm ci
+MYSQL_SOCKET_PATH=/path/to/mysql.sock MYSQL_DATABASE=werewolf MYSQL_USER=werewolf MYSQL_PASSWORD='你的数据库密码' npm start
 ```
 
-`npm install` 会安装 `better-sqlite3`（有主流平台的预编译二进制；无预编译时会自动编译，需要本机有 C 编译工具链）。
+应用默认监听 `http://localhost:3000`，首次启动自动建表。同机运行时可通过 MySQL 的 `SHOW VARIABLES LIKE 'socket'` 查询 Unix socket 路径。跨主机连接时配置 `MYSQL_HOST`、`MYSQL_PORT` 和 `MYSQL_SSL=1`，私有 CA 使用 `MYSQL_SSL_CA_FILE` 指定。仅限可信测试网络的非 TLS 连接可用 `MYSQL_SERVER_PUBLIC_KEY_FILE` 固定 MySQL 的 RSA 公钥。
 
 同一局域网内，其他人用手机浏览器打开 `http://<你的内网IP>:3000` 即可（分享链接由服务端按请求 Host 自动生成，扫码即达）。
 
@@ -61,7 +59,7 @@ Android、iOS 和微信小程序的同房联机样板见 [多端联调说明](mo
 ## 账号与数据
 
 - **注册 / 登录**：打开首页即见登录卡片，可切到「注册」。注册只需邮箱 + 密码（昵称可选，不填用邮箱前缀）。**登录后才能创建或加入房间**；同一账号在不同设备/浏览器上身份一致（断线重连、换设备都能回到原座位与身份）。
-- **存储**：账号与会话保存在 SQLite，默认 `data/werewolf.db`（可用环境变量 `DB_PATH` 指向别处）。密码用 Node 内置 `crypto.scrypt` 加盐哈希存储，不存明文。
+- **存储**：MySQL 保存账号、会话、对局存档和操作回执。首次切换使用空库，旧账号、会话和对局不导入。邮箱密码通过 `crypto.scrypt` 加盐哈希保存。
 - **会话**：登录后浏览器本地保存一个会话令牌（localStorage `ww_token`），每次连接握手自动携带恢复登录；退出登录后令牌立即在服务端失效。令牌暴露在浏览器本地存储中——本应用为原生 JS、无第三方脚本且所有用户内容都已转义，风险可控；若后续完全公网部署且引入不可信内容，建议改为 HttpOnly Cookie。
 - **防护**：注册/登录按 IP 限频（默认每 IP 每分钟 20 次），密码至少 6 位，邮箱做基本格式校验。
 
@@ -231,7 +229,7 @@ Android、iOS 和微信小程序的同房联机样板见 [多端联调说明](mo
 ### 直接运行
 
 ```bash
-# 装依赖并启动（默认 3000 端口）
+# 已按本地运行说明配置 MySQL 环境变量
 PORT=3000 npm start
 ```
 
@@ -243,26 +241,17 @@ PUBLIC_URL=https://werewolf.example.com PORT=3000 npm start
 
 ### 用 Docker（推荐）
 
+复制 `.env.example` 为 `.env`，为 `MYSQL_PASSWORD` 和 `MYSQL_ROOT_PASSWORD` 分别设置随机密码。
+
 ```bash
-docker compose up -d --build     # 构建并启动
-docker compose logs -f           # 看日志
-docker compose down              # 停止（数据保留）
+docker compose up -d --build
+docker compose logs -f
+docker compose down
 ```
 
-启动后访问 `http://<主机>:3000`。
+启动后访问 `http://<主机>:3000`。MySQL 使用 Compose 的 `mysql-data` 命名卷，在容器重建和普通 `docker compose down` 后保留。应用经共享 Unix socket 连接数据库，MySQL 容器的 TCP 监听仅用于本机健康检查。
 
-**数据位置**：SQLite（账号、会话）保存在 **`docker-compose.yml` 旁边的 `data/` 目录**里，
-通过 `./data:/app/data` 挂载进容器。删容器、重建镜像、`docker compose down` 都不会丢账号。
-
-> **Linux 上的一个坑**：容器以内置的 `node` 用户（uid 1000）运行，宿主机上的 `data/` 必须对它可写，
-> 否则启动即失败。先执行：
-> ```bash
-> mkdir -p data && sudo chown -R 1000:1000 data
-> ```
-> macOS/Windows 的 Docker Desktop 会自动处理属主映射，不需要这一步。
-
-**镜像来源**：默认本地构建（`build: .`）。也可以用 CI 推到 GHCR 的镜像——把 compose 里的
-`build` 注释掉、启用 `image: ghcr.io/magiczheng/werewolf:latest` 即可。
+使用 CI 镜像时，在生产 Compose 中去掉应用的 `build`，并在 `.env` 配置 `APP_IMAGE`。生产切换与自动备份见 [部署说明](deploy/README.md)。
 
 ### 用 systemd 守护进程（可选）
 
@@ -277,6 +266,7 @@ WorkingDirectory=/opt/werewolf
 ExecStart=/usr/bin/node server/index.js
 Restart=always
 Environment=PORT=3000
+EnvironmentFile=/etc/werewolf/app.env
 
 [Install]
 WantedBy=multi-user.target
@@ -341,21 +331,19 @@ PR 只构建不推送（fork 里拿不到可写令牌），用来验证 Dockerfi
 werewolf/
   package.json          # 依赖与脚本（start / dev / test）
   README.md
-  Dockerfile            # 两阶段构建（原生模块 better-sqlite3 需要编译工具链）
-  docker-compose.yml    # 一键启动；数据挂在旁边的 ./data
+  Dockerfile            # 应用运行镜像
+  docker-compose.yml    # 应用与 MySQL；数据库使用命名卷
   .dockerignore
   .github/workflows/
     docker.yml          # CI：先跑测试，通过后构建并推送 GHCR
   server/
     index.js            # 入口：静态服务 + 二维码接口 + Socket.IO 绑定
     config.js           # 规则开关 / 环境变量 / 账号配置（无计时配置）
-    db.js               # SQLite：账号与会话表（openDb 工厂，测试可注入内存库）
+    db.js               # MySQL 连接池、表初始化和事务
     auth.js             # 注册 / 登录 / 登出 / 会话校验（scrypt 哈希 + IP 限频）
     roles.js            # 角色定义、阵营、默认板子（9~16 人）
     engine.js           # Room：阶段状态机、endPhase 推进、夜间结算、投票、胜负（纯逻辑）
     socket.js           # Socket.IO 事件层：账号、房间、入座、操作、广播（含处理器错误隔离）
-  data/
-    werewolf.db         # SQLite 数据文件（首次启动自动创建，可用 DB_PATH 重定位）
   public/
     index.html          # 含 PWA meta 与启动闪屏
     manifest.json       # PWA 清单
@@ -388,12 +376,15 @@ werewolf/
 
 ## 测试
 
+使用专用 MySQL 8.4 测试实例。测试账号需要创建和删除临时数据库的权限，每个数据库用例使用独立随机库名。下列命令以本机 33316 端口为例。使用密码时，`TEST_MYSQL_SERVER_PUBLIC_KEY_FILE` 指向该实例的 RSA 公钥 `public_key.pem`。
+
 ```bash
-npm test
+TEST_MYSQL_PORT=33316 TEST_MYSQL_USER=root TEST_MYSQL_PASSWORD='测试密码' TEST_MYSQL_SERVER_PUBLIC_KEY_FILE=/path/to/public_key.pem npm test
+TEST_MYSQL_PORT=33316 TEST_MYSQL_USER=root TEST_MYSQL_PASSWORD='测试密码' TEST_MYSQL_SERVER_PUBLIC_KEY_FILE=/path/to/public_key.pem npm run test:e2e
 ```
 
 - `test/engine.test.js`：确定性随机驱动的完整对局仿真——板子校验、发牌保密、夜间结算（刀/救/毒/守/验）、警长竞选与平票 PK、放逐 1.5 票、猎人殉枪/被毒禁枪、白痴免死、**狼人自爆（时机/效果/投票作废/后续行动）**、屠边胜负、女巫自救限制、法官模式。
-- `test/auth.test.js`：账号注册/登录/登出/会话校验（内存 SQLite）——重复邮箱、格式校验、密码校验、token 往返与失效、IP 限频。
+- `test/auth.test.js`：账号注册/登录/登出/会话校验（临时 MySQL 库）——重复邮箱、格式校验、密码校验、token 往返与失效、IP 限频。
 - `test/integration.test.js`：启动真实服务器，9 个 Socket.IO 客户端先注册再走完「创建→加入→入座→发牌→一夜→竞选→放逐→次夜」，验证法官可见全部身份、普通玩家只见自己、断线重连保留座位与身份，以及「未登录不能创建房间、登出后即失效」。
 - `test/ui-render.test.js`：在自带的极简 DOM 垫片上**真实执行**前端全部渲染路径——登录页、首页、大厅，以及游戏页的**全部 18 个阶段 × 普通/狼人/出局/法官多种视角**，外加连续 40 次状态推送的重渲染。前端一旦抛错用户看到的是整片白屏且没有任何提示，这个测试专门拦的就是白屏。它已经拦下过两个真实缺陷（大厅设置表单的回调属性只写了 setter、操作面板遗留变量名）。其中「防偷看」一组专门断言：**开局后身份牌不得内联出现在页面上**、浮层不含狼红/好人绿的配色类、松手/切后台/Esc 都能收起、反复开关不累积监听器。
 - `test/multi-account.test.js`：多账号测试模式的标签页隔离——会话只写 sessionStorage、新标签页不继承 localStorage 里别人的账号、房间记录互不干扰、登出只清本标签页；并对照断言默认模式仍走 localStorage。
@@ -441,7 +432,7 @@ npm run dev:multi      # 等价于 MULTI_ACCOUNT=1 node --watch server/index.js
 **「确保存在」的含义**：不只是「不存在才创建」。如果这些邮箱已被别的密码占用，种子会**把密码重置为 `111111` 并显式记录**——否则「密码都是 111111」这个前提会静默不成立，而一个会悄悄说谎的测试开关比没有更糟。不想动既有账号就设 `SEED_RESET_PASSWORD=0`，此时只报告不修改（但一键登录对密码不符的账号不可用）。
 
 > ⚠️ **两个注意事项**
-> 1. 这些账号写进的是**正式的 `users` 表**并会持久化，不是单独的测试库。若之后用同一个 `DB_PATH` 跑公网部署，请先删掉它们或换库——`111111` 这种密码不该出现在公网。
+> 1. 这些账号写进的是**正式的 `users` 表**并会持久化，不是单独的测试库。若之后用同一个 MySQL 数据库 跑公网部署，请先删掉它们或换库——`111111` 这种密码不该出现在公网。
 > 2. 重置密码会**注销该账号的全部既有会话**。如果你之前用 `1@qq.com` 建过房间，重置后那些标签页需要重新登录。
 
 ## 关于 App（PWA）
@@ -457,7 +448,7 @@ npm run dev:multi      # 等价于 MULTI_ACCOUNT=1 node --watch server/index.js
 | 任意平台 · HTTPS / localhost | ✅ 可用 | ✅ 可用 | 仅外壳 |
 
 - 客户端已用 `isSecureContext` 守卫，HTTP 下跳过注册，**不会报错，也不影响任何功能**。
-- **不要期待离线可玩**：对局状态通过 Socket.IO 实时推送，并在 SQLite 中保存恢复存档，断网只能看到外壳和一句「连接已断开」。SW 的实际收益是让 Chromium 愿意弹安装提示、以及 PWA 冷启动快一点。
+- **不要期待离线可玩**：对局状态通过 Socket.IO 实时推送，并在 MySQL 中保存恢复存档，断网只能看到外壳和一句「连接已断开」。SW 的实际收益是让 Chromium 愿意弹安装提示、以及 PWA 冷启动快一点。
 - **扫码入局走的始终是浏览器**，不会是已安装的 PWA——这是 PWA 的固有行为。PWA 的收益主要在房主/法官这类会反复打开应用的角色。
 
 ## 许可
@@ -466,6 +457,6 @@ MIT
 
 ## 稳定性优化与浏览器测试
 
-已加入 SQLite 对局重启恢复、房主移交、离线接任、重复操作保护、票型与结算复盘，以及桌面/手机浏览器测试。配置、权限边界及验证命令见 [优化说明](docs/optimizations.md)。
+已加入 MySQL 对局重启恢复、房主移交、离线接任、重复操作保护、票型与结算复盘，以及桌面/手机浏览器测试。配置、权限边界及验证命令见 [优化说明](docs/optimizations.md)。
 
 放逐平票进入 PK 后，PK 台上的所有玩家均无本轮投票权；其余有资格的存活玩家重新投票，警长票权继续生效。

@@ -11,7 +11,7 @@ import {
   TEST_ACCOUNT_COUNT, TEST_ACCOUNT_PASSWORD, testAccountEmail,
 } from './config.js';
 import { initSocket } from './socket.js';
-import { getDefaultDb } from './db.js';
+import { openDb } from './db.js';
 import { seedAndLog } from './seed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -19,7 +19,7 @@ const INDEX_HTML = path.join(__dirname, '../public/index.html');
 
 const app = express();
 const server = http.createServer(app);
-const db = getDefaultDb();
+const db = await openDb();
 
 // 测试账号列表：只在种子开启时下发给前端，供登录页做「一键切账号」。
 // 内容由配置推导（邮箱规则固定），不依赖种子是否已跑完——服务端要先 listen
@@ -74,10 +74,15 @@ app.get('/api/qr', async (req, res) => {
 app.get('/api/version', (_req, res) => res.set('Cache-Control', 'no-store').json(release));
 
 // 健康检查
-app.get('/api/health', (_req, res) => {
-  try { db.prepare('SELECT 1').get(); res.json({ ok: true }); }
+app.get('/api/health', async (_req, res) => {
+  try { await db.query({ sql: 'SELECT 1', timeout: 3000 }); res.json({ ok: true }); }
   catch (_) { res.status(503).json({ ok: false }); }
 });
+
+const runtime = await initSocket(server, { db });
+
+// 测试账号种子在开始监听前准备好
+if (SEED_ACCOUNTS) await seedAndLog(db);
 
 // Recoverable command errors are isolated in socket.js. Fatal process errors stop accepting
 // work and exit; the supervisor restarts the service and restores committed room snapshots.
@@ -89,18 +94,13 @@ function shutdown(reason, error) {
   log(JSON.stringify({ level: error ? 'error' : 'info', event: reason, message: error?.message }));
   const exitCode = error ? 1 : 0;
   setTimeout(() => process.exit(exitCode), 5000).unref();
-  runtime.close().then(() => { db.close(); process.exit(exitCode); });
+  runtime.close().then(() => db.end()).then(() => process.exit(exitCode)).catch(() => process.exit(1));
 }
 process.on('uncaughtException', e => shutdown('uncaught_exception', e));
 process.on('unhandledRejection', e => shutdown('unhandled_rejection', e instanceof Error ? e : new Error(String(e))));
 process.on('SIGTERM', () => shutdown('sigterm'));
 process.on('SIGINT', () => shutdown('sigint'));
 server.on('error', e => { console.error(JSON.stringify({ level: 'error', event: 'listen_failed', code: e.code })); process.exit(1); });
-
-const runtime = initSocket(server);
-
-// 测试账号种子：必须在 listen 之前跑完，否则首批访问可能遇到「账号还没建好」
-if (SEED_ACCOUNTS) seedAndLog(db);
 
 server.listen(PORT, () => {
   console.log(`🐺 狼人杀 v${release.version} (${release.revision.slice(0, 7)}) 已启动: http://localhost:${PORT}`);

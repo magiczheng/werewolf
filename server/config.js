@@ -27,7 +27,6 @@ export const PORT = parseInt(process.env.PORT || '3000', 10);
 export const PUBLIC_URL = process.env.PUBLIC_URL || ''; // 可选：固定分享链接前缀
 
 // 账号体系
-export const DB_PATH = process.env.DB_PATH || new URL('../data/werewolf.db', import.meta.url).pathname; // SQLite 数据文件
 export const MIN_PASSWORD_LENGTH = 6;       // 密码最短长度
 export const AUTH_RATE_LIMIT = Math.max(1, parseInt(process.env.AUTH_RATE_LIMIT || '20', 10) || 20);          // 每 IP 每分钟注册/登录尝试上限
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 会话 30 天未活跃则清理
@@ -48,7 +47,7 @@ export const MULTI_ACCOUNT = process.env.MULTI_ACCOUNT === '1';
 //   SEED_ACCOUNTS=0  强制关闭（即使在多账号测试模式下）
 //
 // ⚠️ 这些账号密码极弱，只应在本地/内网测试时使用。它们会写进正式的 users 表
-// 并持久化——若之后用同一个 DB_PATH 跑公网部署，记得先删掉或换库。
+// 并持久化——若之后用同一个 MySQL 数据库 跑公网部署，记得先删掉或换库。
 export const SEED_ACCOUNTS = (() => {
   const raw = process.env.SEED_ACCOUNTS;
   if (raw === '0') return false;

@@ -21,9 +21,9 @@ import {
  *   count / password  覆盖默认的账号数与密码
  *   resetPassword     已存在但密码不符时是否重置（默认 true）。
  *                     置 false 则只报告不修改，适合不想被动过既有账号的场合。
- * @returns {{ created, reset, ok, mismatched, failed }}
+ * @returns {Promise<{created, reset, ok, mismatched, failed}>}
  */
-export function seedTestAccounts(db, opts = {}) {
+export async function seedTestAccounts(db, opts = {}) {
   const count = opts.count ?? TEST_ACCOUNT_COUNT;
   const password = opts.password ?? TEST_ACCOUNT_PASSWORD;
   const resetPassword = opts.resetPassword !== false;
@@ -38,9 +38,9 @@ export function seedTestAccounts(db, opts = {}) {
   for (let i = 1; i <= count; i++) {
     const email = testAccountEmail(i);
     // 昵称就用序号，方便在座位表里对上号
-    const res = auth.register(email, password, String(i));
+    const res = await auth.register(email, password, String(i));
 
-    if (!res.error) { created.push(email); continue; }
+    if (!res.error) { await auth.logout(res.token); created.push(email); continue; }
 
     if (!res.error.includes('已注册')) {
       failed.push({ email, error: res.error });
@@ -48,7 +48,7 @@ export function seedTestAccounts(db, opts = {}) {
     }
 
     // 账号已存在：确认密码是否就是我们要的那个
-    if (auth.passwordMatches(email, password)) {
+    if (await auth.passwordMatches(email, password)) {
       ok.push(email);
       continue;
     }
@@ -58,7 +58,7 @@ export function seedTestAccounts(db, opts = {}) {
       continue;
     }
 
-    const r = auth.setPassword(email, password);
+    const r = await auth.setPassword(email, password);
     if (r.error) failed.push({ email, error: r.error });
     else reset.push(email);
   }
@@ -67,9 +67,9 @@ export function seedTestAccounts(db, opts = {}) {
 }
 
 /** 启动时调用：把结果打到日志，让人清楚知道种子到底做了什么。 */
-export function seedAndLog(db, log = console.log) {
+export async function seedAndLog(db, log = console.log) {
   const { created, reset, ok, mismatched, failed } =
-    seedTestAccounts(db, { resetPassword: SEED_RESET_PASSWORD });
+    await seedTestAccounts(db, { resetPassword: SEED_RESET_PASSWORD });
 
   if (created.length) {
     log(`🧪 已创建测试账号 ${created.length} 个：${created[0]} … ${created[created.length - 1]}`);

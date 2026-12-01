@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Room, buildSettings } from '../server/engine.js';
 import { serializeRoom, restoreRoom, createRoomStore } from '../server/roomStore.js';
-import { openDb } from '../server/db.js';
+import { testDb } from './support/mysql.js';
 
 function setup(judgeMode = false) {
   const room = new Room({ code: 'AUDIT1', settings: buildSettings({ playerCount: 9, judgeMode,
@@ -95,11 +95,11 @@ test('对局存档保留 Map、Set、药水、身份、待处理事件及去重�
   assert.equal(restored.snapshot('p4').judge.players, undefined);
 });
 
-test('存档持久化可加载且房间状态相互独立', () => {
-  const db = openDb(':memory:'); const store = createRoomStore(db); const room = setup(); store.save(room);
-  const loaded = createRoomStore(db).load(); assert.equal(loaded.length, 1); assert.equal(loaded[0]._playerAt(6).role, 'seer');
+test('存档持久化可加载且房间状态相互独立', async t => {
+  const db = await testDb(t); const store = createRoomStore(db); const room = setup(); await store.save(room);
+  const loaded = await createRoomStore(db).load(); assert.equal(loaded.length, 1); assert.equal(loaded[0]._playerAt(6).role, 'seer');
   loaded[0].players.get('p6').seerHistory.push({ seat: 1, camp: 'wolf' });
-  assert.equal(room.players.get('p6').seerHistory.length, 0); store.remove(room.code); assert.equal(store.load().length, 0); db.close();
+  assert.equal(room.players.get('p6').seerHistory.length, 0); await store.remove(room.code); assert.equal((await store.load()).length, 0);
 });
 
 test('夜间行动仅在结算复盘揭示；完成投票才公开票型', () => {

@@ -1,10 +1,13 @@
 # 依赖
 node_modules/
+/.env
+/.env.*
+!/.env.example
 /mobile/dist/
 /mobile/.env.local
 /mobile/.env.*.local
 
-# 运行时数据：SQLite 里有账号（含密码哈希）与会话令牌，绝不能进版本库。
+# 旧数据和数据库备份可能含账号与会话凭证。
 # 目录本身用 .gitkeep 保留，否则全新克隆时 data/ 不存在。
 data/*
 !data/.gitkeep

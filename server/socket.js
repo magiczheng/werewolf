@@ -4,7 +4,7 @@ import { isIP } from 'node:net';
 import { Server } from 'socket.io';
 import { Room, buildSettings } from './engine.js';
 import { ROOM_IDLE_TTL, SKIP_ROLE_REVEAL, TRUSTED_PROXIES, MAX_ROOMS } from './config.js';
-import { getDefaultDb } from './db.js';
+import { transaction } from './db.js';
 import { createAuth, sanitizeName } from './auth.js';
 import { createRoomStore, serializeRoom, restoreRoom } from './roomStore.js';
 import { initRealtime } from './realtime.js';
@@ -26,8 +26,8 @@ export function clientIP(socket, trustedProxies = TRUSTED_PROXIES) {
   return peer;
 }
 
-export function initSocket(server, opts = {}) {
-  const database = opts.db || getDefaultDb();
+export async function initSocket(server, opts) {
+  const database = opts.db;
   const auth = createAuth(database, opts.auth || {});
   const store = createRoomStore(database);
   const rooms = new Map();
@@ -35,9 +35,17 @@ export function initSocket(server, opts = {}) {
   const connections = new Set();
   const limits = new Map();
   const takeoverNotified = new Map();
-  const io = new Server(server, { maxHttpBufferSize: 32768, serveClient: true });
   let batch = null;
   let closing = false;
+  let roomQueue = Promise.resolve();
+
+  // The engine mutates memory synchronously. Keep all commands, disconnects and
+  // ticks ordered until their MySQL writes commit, including across sockets.
+  function ordered(work) {
+    const result = roomQueue.then(work);
+    roomQueue = result.catch(() => {});
+    return result;
+  }
 
   function log(event, data = {}, level = 'info') {
     if (opts.logger === false) return;
@@ -57,52 +65,111 @@ export function initSocket(server, opts = {}) {
   const roomOf = socket => getRoom(socket.data.roomCode);
   const hasConnections = code => [...(roomSockets.get(code) || [])].some(s => s.connected);
   function broadcast(room) {
-    for (const socket of roomSockets.get(room.code) || []) if (socket.connected) socket.emit('state', room.snapshot(socket.data.playerId));
+    for (const socket of roomSockets.get(room.code) || []) {
+      if (socket.connected && socket.data.user?.gameId === socket.data.playerId) {
+        socket.emit('state', room.snapshot(socket.data.playerId));
+      }
+    }
   }
   function changed(room) {
-    if (batch) { batch.add(room); return; }
-    store.save(room);
-    broadcast(room);
+    if (!batch) throw new Error('Room changes require a transaction');
+    batch.dirty.add(room.code);
   }
-  for (const room of store.load(changed)) {
-    if (Date.now() - room.lastActive <= ROOM_IDLE_TTL) {
-      rooms.set(room.code, room);
-      // Older releases waited for PK candidates too. Re-evaluate committed ballots
-      // after registration so an already-complete PK cannot wait forever on restart.
-      if (room.phase === 'votePk' && room._allVoted()) database.transaction(() => room._maybeComplete())();
+  function removeBinding(socket) {
+    const code = socket.data.roomCode;
+    const set = roomSockets.get(code);
+    set?.delete(socket);
+    if (set?.size === 0) roomSockets.delete(code);
+  }
+  function setBinding(socket, code, pid) {
+    if (code) {
+      if (!roomSockets.has(code)) roomSockets.set(code, new Set());
+      roomSockets.get(code).add(socket);
     }
-    else store.remove(room.code);
+    socket.data.roomCode = code;
+    socket.data.playerId = pid;
   }
+  function rememberBinding(socket) {
+    if (!batch.bindings.has(socket)) batch.bindings.set(socket, [socket.data.roomCode, socket.data.playerId]);
+  }
+  async function commitRooms(affected, work) {
+    const before = new Map(affected.filter(Boolean).map(room => [room.code, serializeRoom(room)]));
+    const changes = { dirty: new Set(), bindings: new Map() };
+    batch = changes;
+    let result;
+    try {
+      result = work();
+      batch = null;
+      if (changes.dirty.size) {
+        await transaction(database, async connection => {
+          for (const code of changes.dirty) {
+            const room = rooms.get(code);
+            if (room) await store.save(room, connection);
+            else await store.remove(code, connection);
+          }
+        });
+      }
+    } catch (error) {
+      for (const code of changes.dirty) {
+        if (before.has(code)) rooms.set(code, restoreRoom(before.get(code), changed, { disconnected: false }));
+        else rooms.delete(code);
+      }
+      for (const [socket, [code, pid]] of changes.bindings) {
+        removeBinding(socket);
+        setBinding(socket, code, pid);
+      }
+      throw error;
+    } finally { batch = null; }
+    for (const code of changes.dirty) {
+      const room = rooms.get(code);
+      if (room) broadcast(room);
+      else takeoverNotified.delete(code);
+    }
+    return result;
+  }
+  for (const room of await store.load(changed)) {
+    if (Date.now() - room.lastActive > ROOM_IDLE_TTL) {
+      await store.remove(room.code);
+      continue;
+    }
+    rooms.set(room.code, room);
+    // Older releases waited for PK candidates as well.
+    if (room.phase === 'votePk' && room._allVoted()) await commitRooms([room], () => room._maybeComplete());
+  }
+  const io = new Server(server, { maxHttpBufferSize: 32768, serveClient: true });
   function detach(socket, { remove = false } = {}) {
     const room = roomOf(socket);
     const code = socket.data.roomCode;
     const pid = socket.data.playerId;
     const set = roomSockets.get(code);
-    set?.delete(socket);
-    if (set?.size === 0) roomSockets.delete(code);
-    socket.data.roomCode = null;
-    socket.data.playerId = null;
+    rememberBinding(socket);
+    removeBinding(socket);
+    setBinding(socket, null, null);
     if (!room || !pid) return;
     const another = [...(set || [])].some(s => s.connected && s.data.playerId === pid);
     if (!another) {
       room.setConnected(pid, false);
       if (remove && (!room.gameStarted || room.gameOver)) room.leave(pid);
     }
-    if (!room.players.size) { rooms.delete(code); store.remove(code); roomSockets.delete(code); }
+    if (!room.players.size) { rooms.delete(code); changed(room); }
   }
   function attach(socket, room, pid) {
-    if (!roomSockets.has(room.code)) roomSockets.set(room.code, new Set());
-    roomSockets.get(room.code).add(socket);
-    socket.data.roomCode = room.code;
-    socket.data.playerId = pid;
+    rememberBinding(socket);
+    setBinding(socket, room.code, pid);
     room.setConnected(pid, true);
   }
-  function invalidate(token) {
-    for (const socket of connections) if (socket.data.token === token) {
-      detach(socket, { remove: true });
-      socket.data.user = null;
-      socket.data.token = null;
-      socket.emit('sessionExpired');
+  async function invalidate(token) {
+    const matches = [...connections].filter(socket => socket.data.token === token);
+    try {
+      await commitRooms(matches.map(roomOf), () => {
+        for (const socket of matches) detach(socket, { remove: true });
+      });
+    } finally {
+      for (const socket of matches) {
+        socket.data.user = null;
+        socket.data.token = null;
+        socket.emit('sessionExpired');
+      }
     }
   }
   function requireRoom(socket) {
@@ -164,11 +231,6 @@ export function initSocket(server, opts = {}) {
       detach(socket, { remove: true });
       return { ok: true };
     },
-    logout(socket) {
-      auth.logout(socket.data.token);
-      invalidate(socket.data.token);
-      return { ok: true };
-    },
     sit: (s, p) => requireRoom(s).sit(s.data.playerId, Number(p.seat)),
     standUp: s => requireRoom(s).standUp(s.data.playerId),
     startGame(s) {
@@ -212,9 +274,13 @@ export function initSocket(server, opts = {}) {
 
   function connect(socket) {
     connections.add(socket);
-    socket.data = { roomCode: null, playerId: null, user: null, token: socket.handshake.auth?.token || null };
-    if (socket.data.token) socket.data.user = auth.authenticateToken(socket.data.token);
-    let queue = Promise.resolve();
+    const token = socket.handshake.auth?.token || null;
+    socket.data = { roomCode: null, playerId: null, user: null, token };
+    const ready = ordered(async () => {
+      socket.data.user = await auth.authenticateToken(token);
+      return !!socket.data.user;
+    });
+    let queue = ready.catch(() => false);
     let pending = 0;
     const fail = (cb, error) => { if (typeof cb === 'function') cb({ error }); };
     const on = (event, handler) => socket.on(event, (...args) => {
@@ -223,120 +289,131 @@ export function initSocket(server, opts = {}) {
       if (pending >= 32) return fail(cb, '操作过于频繁，请稍后再试');
       pending++;
       queue = queue.then(async () => {
-        if (!socket.connected) return;
+        if (!socket.connected || closing) return;
         if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return fail(cb, '请求格式无效');
         if (AUTH_EVENTS.has(event)) {
           const ip = clientIP(socket, opts.trustedProxies || TRUSTED_PROXIES);
-          const res = event === 'login' ? await auth.loginAsync(payload.email, payload.password, ip)
-            : await auth.registerAsync(payload.email, payload.password, payload.name, ip);
+          const res = event === 'login' ? await auth.login(payload.email, payload.password, ip)
+            : await auth.register(payload.email, payload.password, payload.name, ip);
           if (res.error) return fail(cb, res.error);
-          if (!socket.connected) { auth.logout(res.token); return; }
-          detach(socket, { remove: true }); // Changing accounts must not retain the previous player's room binding.
-          socket.data.user = auth.authenticateToken(res.token);
-          socket.data.token = res.token;
-          if (cb) cb({ ok: true, ...res });
+          try {
+            await ordered(async () => {
+              if (!socket.connected || closing) { await auth.logout(res.token); return; }
+              const user = await auth.authenticateToken(res.token);
+              if (!user) throw new ClientError('登录已失效，请重新登录');
+              await commitRooms([roomOf(socket)], () => detach(socket, { remove: true }));
+              socket.data.user = user;
+              socket.data.token = res.token;
+              if (cb) cb({ ok: true, ...res });
+            });
+          } catch (error) {
+            await auth.logout(res.token).catch(() => {});
+            throw error;
+          }
           return;
         }
-        const user = auth.authenticateToken(socket.data.token);
-        if (!user) {
-          if (socket.data.token) invalidate(socket.data.token);
-          return fail(cb, '请先登录，登录已失效');
-        }
-        socket.data.user = user;
-        if (limited('event:' + user.gameId, 300)) return fail(cb, '操作过于频繁，请稍后再试');
-        const room = roomOf(socket);
-        const context = payload._context;
-        const contextual = !['createRoom', 'joinRoom', 'sync', 'logout', 'actionReceipt'].includes(event);
-        if (contextual && !context && socket.handshake.auth?.protocol === 2) return fail(cb, '缺少操作上下文，请刷新页面');
-        let key;
-        if (contextual && context) {
-          key = receiptKey(room, user.gameId, context);
-          const receipt = room.receipts.get(key);
-          if (receipt) { if (cb) cb(receipt); return; }
-          if (context.gameId !== room.gameId) return fail(cb, '对局已变化，请刷新后重新操作');
-          if (context.phaseId !== room.phaseId) return fail(cb, '阶段已变化，请根据当前页面重新操作');
-        }
-        // All game mutations and their durable receipts commit together. Broadcast only after commit.
-        const before = new Map();
-        for (const r of [room, event === 'joinRoom' ? getRoom(payload.code) : null]) if (r && !before.has(r.code)) before.set(r.code, serializeRoom(r));
-        const oldBinding = { roomCode: socket.data.roomCode, playerId: socket.data.playerId };
-        batch = new Set();
-        let result;
-        let dirty;
-        try {
-          database.transaction(() => {
-            result = apply(handler(socket, payload));
+
+        await ordered(async () => {
+          if (!socket.connected || closing) return;
+          const user = await auth.authenticateToken(socket.data.token);
+          if (!user) {
+            if (socket.data.token) await invalidate(socket.data.token);
+            return fail(cb, '请先登录，登录已失效');
+          }
+          socket.data.user = user;
+          if (limited('event:' + user.gameId, 300)) return fail(cb, '操作过于频繁，请稍后再试');
+          if (event === 'logout') {
+            await auth.logout(socket.data.token);
+            await invalidate(socket.data.token);
+            if (cb) cb({ ok: true });
+            return;
+          }
+
+          const room = roomOf(socket);
+          const context = payload._context;
+          const contextual = !['createRoom', 'joinRoom', 'sync', 'actionReceipt'].includes(event);
+          if (contextual && !context && socket.handshake.auth?.protocol === 2) return fail(cb, '缺少操作上下文，请刷新页面');
+          let key;
+          if (contextual && context) {
+            key = receiptKey(room, user.gameId, context);
+            const receipt = room.receipts.get(key);
+            if (receipt) { if (cb) cb(receipt); return; }
+            if (context.gameId !== room.gameId) return fail(cb, '对局已变化，请刷新后重新操作');
+            if (context.phaseId !== room.phaseId) return fail(cb, '阶段已变化，请根据当前页面重新操作');
+          }
+          if (event === 'sync' || event === 'actionReceipt') {
+            const result = apply(handler(socket, payload));
+            if (cb) cb(result);
+            return;
+          }
+          const result = await commitRooms([room, event === 'joinRoom' ? getRoom(payload.code) : null], () => {
+            const applied = apply(handler(socket, payload));
             if (key) {
-              room.receipts.set(key, result);
+              room.receipts.set(key, applied);
               while (room.receipts.size > 256) room.receipts.delete(room.receipts.keys().next().value);
-              batch.add(room);
+              changed(room);
             }
-            for (const r of batch) if (rooms.has(r.code)) store.save(r);
-          })();
-          dirty = batch;
-        } catch (error) {
-          const dirtyCodes = [...batch].map(r => r.code);
-          for (const code of dirtyCodes) {
-            if (before.has(code)) rooms.set(code, restoreRoom(before.get(code), changed, { disconnected: false }));
-            else rooms.delete(code);
-          }
-          // Restore any changed membership after a failed transaction.
-          if (socket.data.roomCode !== oldBinding.roomCode) {
-            roomSockets.get(socket.data.roomCode)?.delete(socket);
-            socket.data.roomCode = oldBinding.roomCode;
-            socket.data.playerId = oldBinding.playerId;
-            if (oldBinding.roomCode) {
-              if (!roomSockets.has(oldBinding.roomCode)) roomSockets.set(oldBinding.roomCode, new Set());
-              roomSockets.get(oldBinding.roomCode).add(socket);
-            }
-          }
-          throw error;
-        } finally { batch = null; }
-        for (const r of dirty) if (rooms.has(r.code)) broadcast(r);
-        if (cb) cb(result);
+            return applied;
+          });
+          if (cb) cb(result);
+        });
       }).catch(error => {
-        // No payloads, tokens, passwords or hidden roles in operational logs.
-        log('command_failed', { command: event, roomCode: socket.data.roomCode, message: error.message }, 'error');
+        log('command_failed', { command: event, roomCode: socket.data.roomCode,
+          message: error.code || (error instanceof ClientError ? error.message : error.name) }, 'error');
         fail(cb, error instanceof ClientError ? error.message : '服务器内部错误');
       }).finally(() => { pending--; });
     });
-    on('register'); on('login');
+    for (const event of AUTH_EVENTS) on(event);
+    on('logout');
     for (const [event, handler] of Object.entries(commands)) on(event, handler);
     socket.on('disconnect', () => {
       connections.delete(socket);
-      try { detach(socket); } catch (error) { log('disconnect_failed', { roomCode: socket.data.roomCode, message: error.message }, 'error'); }
+      void ordered(() => commitRooms([roomOf(socket)], () => detach(socket))).catch(error => {
+        log('disconnect_failed', { roomCode: socket.data.roomCode, error: error.code || error.name }, 'error');
+      });
     });
+    return ready;
   }
-  io.on('connection', connect);
+  io.on('connection', socket => {
+    void connect(socket).catch(() => socket.disconnect(true));
+  });
   const closeRealtime = initRealtime(server, connect);
 
   function sweep() {
-    if (closing) return;
-    for (const [code, room] of rooms) {
-      try {
-        if (room.phaseState.masked && room.phaseState.maskUntil <= Date.now()) {
-          const checkpoint = serializeRoom(room);
-          batch = new Set();
-          try {
-            database.transaction(() => { room.tick(); for (const dirty of batch) store.save(dirty); })();
-          } catch (error) { rooms.set(code, restoreRoom(checkpoint, changed, { disconnected: false })); throw error; }
-          finally { batch = null; }
-          broadcast(room);
-        }
-        const host = room.players.get(room.hostPlayerId);
-        if (host && !host.connected && host.disconnectedAt && Date.now() - host.disconnectedAt >= 60000 && takeoverNotified.get(code) !== host.disconnectedAt) {
-          takeoverNotified.set(code, host.disconnectedAt); broadcast(room);
-        }
-        if (!hasConnections(code) && Date.now() - room.lastActive > ROOM_IDLE_TTL) {
-          rooms.delete(code); roomSockets.delete(code); takeoverNotified.delete(code); store.remove(code);
-        }
-      } catch (error) { log('room_tick_failed', { roomCode: code, message: error.message }, 'error'); }
-    }
+    return ordered(async () => {
+      if (closing) return;
+      for (const [code, room] of rooms) {
+        try {
+          if (room.phaseState.masked && room.phaseState.maskUntil <= Date.now()) {
+            await commitRooms([room], () => room.tick());
+          }
+          const host = room.players.get(room.hostPlayerId);
+          if (host && !host.connected && host.disconnectedAt && Date.now() - host.disconnectedAt >= 60000 && takeoverNotified.get(code) !== host.disconnectedAt) {
+            takeoverNotified.set(code, host.disconnectedAt);
+            broadcast(room);
+          }
+          if (!hasConnections(code) && Date.now() - room.lastActive > ROOM_IDLE_TTL) {
+            await commitRooms([room], () => { rooms.delete(code); changed(room); });
+          }
+        } catch (error) { log('room_tick_failed', { roomCode: code, error: error.code || error.name }, 'error'); }
+      }
+    });
   }
-  const timer = setInterval(sweep, 1000).unref();
-  server.on('close', () => { closing = true; clearInterval(timer); });
+  let sweeping = false;
+  const timer = setInterval(() => {
+    if (sweeping) return;
+    sweeping = true;
+    void sweep().finally(() => { sweeping = false; });
+  }, 1000).unref();
+  function stop() { closing = true; clearInterval(timer); }
+  server.once('close', stop);
   return {
     io, rooms, roomSockets, sweep,
-    close: async () => { await closeRealtime(); await io.close(); },
+    close: async () => {
+      stop();
+      await closeRealtime();
+      await io.close();
+      await roomQueue;
+    },
   };
 }

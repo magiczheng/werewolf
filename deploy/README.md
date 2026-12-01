@@ -15,7 +15,11 @@ npm run version:check
 
 ## 生产服务器
 
-部署路径 `/opt/werewolf`，Compose 为 `compose.yaml`，数据目录为 `data`。Caddy 独立提供 HTTPS。
+部署路径 `/opt/werewolf`，Compose 为 `compose.yaml`，MySQL 持久化卷为 `mysql-data`，备份写入 `data/backups/`。Caddy 独立提供 HTTPS。
+
+### 首次从 SQLite 切到 MySQL
+
+这是一次新库上线。先暂停部署触发器，保留旧 Compose、旧 `.env` 和 `data/` 以便恢复旧版本。把仓库的 MySQL Compose 配置合入生产 `compose.yaml`，保留现有代理相关的端口绑定和域名，移除应用的 `build` 项，按 `.env.example` 添加数据库密码。使用已构建的新镜像执行 `docker compose up -d --no-build --wait`，确认 `/api/health`、网页注册后，再安装新版 `auto_update.py` 并恢复部署触发器。第一次切换需在服务器完成此步骤，之后镜像更新沿用同一个 MySQL 卷。
 
 `werewolf-update.timer` 每两分钟运行一次检查，首次在启动一分钟后运行。它只读取公开仓库 `magiczheng/werewolf` 的 `docker.yml` 工作流、main 分支、push 事件的最新运行，必须已结束且整体成功。失败、进行中、PR、tag、已部署或回滚过的运行不会触发切换。一次请求/两分钟以控制公开 GitHub API 请求量。
 
@@ -27,7 +31,7 @@ npm run version:check
 
 1. 根据完整提交 SHA 取得 GHCR 镜像，验证平台、镜像元数据、所有压缩层与解压层摘要。网络断开时分段重试并复用缓存。
 2. 在临时目录生成 Docker 导入归档并导入镜像，核对最终 image ID。此时旧应用继续运行。
-3. 使用 SQLite 在线备份保存账号、会话和房间数据到 `data/backups/`。
+3. 通过 Compose 的 `mysql` 服务运行单事务 `mysqldump`，将账号、会话和对局存档备份到 `data/backups/`。备份失败时暂停切换。
 4. 原子修改 `.env` 中的 APP_IMAGE，Compose 启动新容器并等待健康检查，再核对 `/api/version` 提交号。
 5. 失败则恢复旧镜像及环境文件并重新检查健康状态，记录被阻止的 CI 运行；重新运行 GitHub CI 或推送新提交后可再次部署。
 
@@ -52,4 +56,4 @@ systemctl stop werewolf-update.timer
 
 下载失败不会触碰运行中的服务。临时导入归档自动清理，压缩层缓存保留当前及上一版；数据库备份及 Docker 历史镜像不自动删除，应按业务留存要求定期检查磁盘。
 
-首次安装：将 `auto_update.py` 放到 `/opt/werewolf/deploy/`，将两个 systemd 文件放到 `/etc/systemd/system/`，在 `deploy-state.json` 写入当前 revision 以避免旧版重复部署，然后执行 `systemctl daemon-reload && systemctl enable --now werewolf-update.timer`。服务器须有 Docker、Compose、Python 3，且当前 app/data 目录属于 UID 1000。更新器按当前 amd64 服务器部署。
+首次安装：将 `auto_update.py` 放到 `/opt/werewolf/deploy/`，将两个 systemd 文件放到 `/etc/systemd/system/`，在 `deploy-state.json` 写入当前 revision 以避免旧版重复部署，然后执行 `systemctl daemon-reload && systemctl enable --now werewolf-update.timer`。服务器须有 Docker、Compose、Python 3。更新器按当前 amd64 服务器部署。

@@ -63,16 +63,20 @@ export function restoreRoom(json, onChange, { disconnected = true } = {}) {
 }
 
 export function createRoomStore(db) {
-  db.exec('CREATE TABLE IF NOT EXISTS room_snapshots (code TEXT PRIMARY KEY, state TEXT NOT NULL, updated_at INTEGER NOT NULL)');
-  const save = db.prepare('INSERT INTO room_snapshots (code, state, updated_at) VALUES (?, ?, ?) ON CONFLICT(code) DO UPDATE SET state=excluded.state, updated_at=excluded.updated_at');
-  const remove = db.prepare('DELETE FROM room_snapshots WHERE code = ?');
-  const all = db.prepare('SELECT code, state FROM room_snapshots');
   return {
-    save(room) { save.run(room.code, serializeRoom(room), room.lastActive); },
-    remove(code) { remove.run(code); },
-    load(onChange) {
+    save(room, connection = db) {
+      return connection.execute(
+        `INSERT INTO room_snapshots (code, state, updated_at) VALUES (?, ?, ?) AS snapshot
+         ON DUPLICATE KEY UPDATE state = snapshot.state, updated_at = snapshot.updated_at`,
+        [room.code, serializeRoom(room), room.lastActive]);
+    },
+    remove(code, connection = db) {
+      return connection.execute('DELETE FROM room_snapshots WHERE code = ?', [code]);
+    },
+    async load(onChange) {
+      const [rows] = await db.query('SELECT code, state FROM room_snapshots');
       const rooms = [];
-      for (const row of all.all()) {
+      for (const row of rows) {
         try { rooms.push(restoreRoom(row.state, onChange)); }
         catch (error) { console.error(JSON.stringify({ level: 'error', event: 'room_restore_failed', roomCode: row.code, message: error.message })); }
       }
