@@ -33,6 +33,11 @@ const schema = [
     salt CHAR(32) CHARACTER SET ascii NOT NULL,
     password_hash CHAR(128) CHARACTER SET ascii NOT NULL
   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS admin_owner_password (
+    id TINYINT UNSIGNED PRIMARY KEY,
+    salt CHAR(32) CHARACTER SET ascii NOT NULL,
+    password_hash CHAR(128) CHARACTER SET ascii NOT NULL
+  ) ENGINE=InnoDB`,
   `CREATE TABLE IF NOT EXISTS admin_audit (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     occurred_at BIGINT UNSIGNED NOT NULL,

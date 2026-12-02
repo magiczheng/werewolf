@@ -9,6 +9,9 @@ import { parseOperations, readMetrics } from './operations.js';
 
 const files = fileURLToPath(new URL('../admin/', import.meta.url));
 const COOKIE = '__Secure-ww_admin';
+const SETUP_MS = 10 * 60 * 1000;
+const LOCAL_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const SESSION_MS = 8 * 60 * 60 * 1000;
 const WINDOW_MS = 60_000;
 const PAGE_SIZE = 25;
@@ -41,7 +44,8 @@ function maskEmail(email) {
 
 export function createAdminRouter({
   db, runtime, rooms = runtime?.rooms, secret = process.env.ADMIN_SECRET,
-  owner = process.env.ADMIN_USERNAME || 'admin', log = console.info,
+  owner = process.env.ADMIN_USERNAME || 'admin', enabled = process.env.ADMIN_ENABLED === '1',
+  setupKey = process.env.ADMIN_SETUP_KEY, log = console.info,
 }) {
   const router = express.Router();
   router.use((_req, res, next) => {
@@ -54,13 +58,16 @@ export function createAdminRouter({
     });
     next();
   });
-  if (!secret) {
+  if (!secret && !enabled) {
     router.use((_req, res) => res.sendStatus(404));
     return router;
   }
-  if (!/^[a-f0-9]{64}$/i.test(secret)) throw new Error('ADMIN_SECRET must be a 64-character hexadecimal key');
+  if (secret && !/^[a-f0-9]{64}$/i.test(secret)) throw new Error('ADMIN_SECRET must be a 64-character hexadecimal key');
   if (!USERNAME.test(owner)) throw new Error('ADMIN_USERNAME must match the admin username format');
-  const expected = digest(secret);
+  if (setupKey && !/^[a-f0-9]{64}$/i.test(setupKey)) throw new Error('ADMIN_SETUP_KEY must be a 64-character hexadecimal key');
+  const defaultPassword = !!setupKey || !secret;
+  const expected = digest(defaultPassword ? 'admin' : secret);
+  const setupKeyHash = setupKey && digest(setupKey);
   const sessions = new Map();
   let attemptWindow = 0;
   let attempts = 0;
@@ -73,7 +80,11 @@ export function createAdminRouter({
     if (req.get('X-Admin-Request') !== '1') return reject(res, 403, '请求来源校验失败');
     next();
   };
-  const requireSession = async (req, res, next) => {
+  const ownerPassword = async () => {
+    const [[stored]] = await db.query('SELECT salt, password_hash FROM admin_owner_password WHERE id = 1');
+    return stored;
+  };
+  const loadSession = async (req, res, next) => {
     const token = cookie(req);
     const key = token && digest(token).toString('hex');
     const session = sessions.get(key);
@@ -91,10 +102,23 @@ export function createAdminRouter({
         }
       } catch (error) { return next(error); }
     }
+    if (session.mustChangePassword) {
+      try {
+        if (await ownerPassword()) {
+          sessions.delete(key);
+          return reject(res, 401, '初始密码已失效，请重新登录');
+        }
+      } catch (error) { return next(error); }
+    }
     req.adminSession = key;
     req.admin = session;
     next();
   };
+
+  const requireSession = (req, res, next) => loadSession(req, res, () => {
+    if (req.admin.mustChangePassword) return reject(res, 403, '首次登录请先修改密码');
+    next();
+  });
 
   const handle = work => (req, res, next) => Promise.resolve().then(() => work(req, res)).catch(next);
   const json = express.json({ limit: '4kb' });
@@ -105,7 +129,7 @@ export function createAdminRouter({
   const audit = (req, action, target, reason = '') => connection =>
     connection.execute('INSERT INTO admin_audit (occurred_at, actor, action, target, reason) VALUES (?, ?, ?, ?, ?)',
       [Date.now(), req.admin.username, action, String(target), reason]);
-  const adminProfile = ({ username, role }) => ({ username, role });
+  const adminProfile = ({ username, role, mustChangePassword }) => ({ username, role, mustChangePassword });
 
   router.post('/api/login', browserAction, json, handle(async (req, res) => {
     const now = Date.now();
@@ -118,8 +142,28 @@ export function createAdminRouter({
     }
     let role;
     let verifiedHash;
-    if (username === owner && timingSafeEqual(digest(password), expected)) role = 'owner';
-    if (username !== owner) {
+    let mustChangePassword = false;
+    if (username === owner) {
+      hashing++;
+      try {
+        const stored = await ownerPassword();
+        if (stored) {
+          const hash = await hashPassword(password, stored.salt, 64);
+          if (timingSafeEqual(hash, Buffer.from(stored.password_hash, 'hex'))) role = 'owner';
+        } else if (timingSafeEqual(digest(password), expected)) {
+          if (defaultPassword) {
+            const local = LOCAL_ADDRESSES.has(req.socket.remoteAddress) && LOCAL_HOSTS.has(req.hostname) &&
+              !['Forwarded', 'Via', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Forwarded-Proto'].some(header => req.get(header));
+            const linkKey = req.get('X-Admin-Setup-Key');
+            const authorizedLink = setupKeyHash && /^[a-f0-9]{64}$/i.test(linkKey || '') &&
+              timingSafeEqual(digest(linkKey), setupKeyHash);
+            if (!local && !authorizedLink) return reject(res, 403, '请从管理员初始化链接进入，或在服务器本机完成改密');
+          }
+          role = 'owner';
+          mustChangePassword = true;
+        }
+      } finally { hashing--; }
+    } else {
       hashing++;
       try {
         const [[account]] = await db.execute('SELECT * FROM admin_accounts WHERE username = ?', [username]);
@@ -131,7 +175,8 @@ export function createAdminRouter({
       } finally { hashing--; }
     }
     if (!role) return reject(res, 401, '管理员账号或密钥不正确');
-    const credentials = { username, role, verifiedHash, expires: now + SESSION_MS };
+    const lifetime = mustChangePassword ? SETUP_MS : SESSION_MS;
+    const credentials = { username, role, verifiedHash, mustChangePassword, expires: now + lifetime };
     req.admin = credentials;
     if (role !== 'owner') {
       const [[current]] = await db.execute('SELECT role FROM admin_accounts WHERE username = ? AND password_hash = ?',
@@ -147,9 +192,36 @@ export function createAdminRouter({
     const token = randomBytes(32).toString('hex');
     sessions.set(digest(token).toString('hex'), credentials);
     log(JSON.stringify({ event: 'admin_sign_in', actor: username }));
-    res.cookie(COOKIE, token, { ...cookieOptions, maxAge: SESSION_MS }).json(adminProfile(credentials));
+    res.cookie(COOKIE, token, { ...cookieOptions, maxAge: lifetime }).json(adminProfile(credentials));
   }));
-  router.post('/api/logout', browserAction, requireSession, (req, res) => {
+  router.get('/api/session', loadSession, (req, res) => res.json(adminProfile(req.admin)));
+  router.post('/api/change-password', browserAction, loadSession, json, handle(async (req, res) => {
+    if (!req.admin.mustChangePassword) return reject(res, 403, '此会话无需设置初始密码');
+    const { password, confirmation } = req.body || {};
+    if (typeof password !== 'string' || password.length < 12 || password.length > 128 || password !== password.trim() ||
+        timingSafeEqual(digest(password), expected)) {
+      return reject(res, 400, '请使用 12～128 个字符的新密码，首尾不能有空格，也不能沿用初始密码');
+    }
+    if (password !== confirmation) return reject(res, 400, '两次输入的密码不一致');
+    if (hashing >= 4) return reject(res, 429, '操作繁忙，请稍后重试');
+    const salt = randomBytes(16).toString('hex');
+    hashing++;
+    try {
+      const hash = await hashPassword(password, salt, 64);
+      await transaction(db, async connection => {
+        await connection.execute('INSERT INTO admin_owner_password (id, salt, password_hash) VALUES (1, ?, ?)',
+          [salt, hash.toString('hex')]);
+        await audit(req, 'owner_password_set', req.admin.username)(connection);
+      });
+    } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') return reject(res, 409, '密码已被设置，请重新登录');
+      throw error;
+    } finally { hashing--; }
+    attempts = 0;
+    for (const [key, session] of sessions) if (session.mustChangePassword) sessions.delete(key);
+    res.clearCookie(COOKIE, cookieOptions).json({ ok: true });
+  }));
+  router.post('/api/logout', browserAction, loadSession, (req, res) => {
     sessions.delete(req.adminSession);
     res.clearCookie(COOKIE, cookieOptions).json({ ok: true });
   });

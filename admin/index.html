@@ -17,14 +17,27 @@
     <main>
       <section id="login" class="login panel" hidden>
         <h1>管理员登录</h1>
-        <p class="subtle">使用分配给你的管理员账号和密钥。</p>
+        <p class="subtle">使用你的管理员账号登录。</p>
         <form id="login-form">
           <label for="username">管理员账号</label>
           <input id="username" required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
-          <label for="secret">管理密钥</label>
+          <label for="secret">管理员密码</label>
           <input id="secret" type="password" required maxlength="128" autocomplete="current-password">
           <p id="login-status" role="status" class="notice" hidden></p>
           <button type="submit" class="primary">登录后台</button>
+        </form>
+      </section>
+      <section id="change-password" class="login panel" hidden>
+        <h1>设置管理员密码</h1>
+        <p class="subtle">首次登录需要设置新密码。保存后请用新密码重新登录。</p>
+        <form id="change-password-form">
+          <label for="new-password">新密码</label>
+          <input id="new-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" aria-describedby="password-help">
+          <p id="password-help" class="subtle">使用 12～128 个字符，首尾不能有空格。</p>
+          <label for="confirm-password">确认新密码</label>
+          <input id="confirm-password" type="password" required minlength="12" maxlength="128" autocomplete="new-password">
+          <p id="password-status" class="notice" role="status" hidden></p>
+          <button type="submit" class="primary">保存新密码</button>
         </form>
       </section>
       <div id="dashboard" hidden>

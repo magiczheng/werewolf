@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import test from 'node:test';
 import express from 'express';
 import { createAdminRouter } from '../server/admin.js';
@@ -17,13 +17,74 @@ async function start(t, options) {
   t.after(() => new Promise(resolve => server.close(resolve)));
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
-  return (path, options) => fetch(origin + '/admin' + path, options);
+  return Object.assign((path, options) => fetch(origin + '/admin' + path, options), { origin });
 }
 
 const post = (data, cookie) => ({
   method: 'POST',
   headers: { 'Content-Type': 'application/json', 'X-Admin-Request': '1', ...(cookie && { Cookie: cookie }) },
   body: JSON.stringify({ username: 'admin', ...data }),
+});
+
+async function completeSetup(request, initial, password = 'Moonlight-Owner-2026') {
+  const setup = await request('/api/login', post({ secret: initial }));
+  assert.equal(setup.status, 200);
+  const cookie = setup.headers.get('set-cookie').split(';')[0];
+  assert.equal((await request('/api/change-password', post({ password, confirmation: password }, cookie))).status, 200);
+  return password;
+}
+
+test('默认管理员仅可本机初始化，改密前禁止读取或执行后台操作，更新后旧凭据和会话失效', async t => {
+  const fixture = await createTestDb();
+  t.after(() => fixture.close());
+  const options = { db: fixture.db, rooms: new Map(), enabled: true, secret: '', owner: 'admin' };
+  const request = await start(t, options);
+  const credentials = { secret: 'admin' };
+  const forwarded = post(credentials);
+  forwarded.headers['X-Forwarded-For'] = '192.0.2.5';
+  assert.equal((await request('/api/login', forwarded)).status, 403);
+  const publicHost = post(credentials);
+  publicHost.headers.Host = 'admin.example.test';
+  const publicStatus = await new Promise((resolve, reject) => {
+    const req = httpRequest(request.origin + '/admin/api/login', publicHost, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    req.on('error', reject);
+    req.end(publicHost.body);
+  });
+  assert.equal(publicStatus, 403);
+  const login = await request('/api/login', post(credentials));
+  assert.equal(login.status, 200);
+  assert.match(login.headers.get('set-cookie'), /Max-Age=600/);
+  assert.equal((await login.json()).mustChangePassword, true);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const headers = { Cookie: cookie };
+  assert.equal((await (await request('/api/session', { headers })).json()).mustChangePassword, true);
+  for (const path of ['overview', 'rooms', 'settings', 'operators', 'audit', 'stats.csv']) {
+    assert.equal((await request('/api/' + path, { headers })).status, 403);
+  }
+  assert.equal((await request('/api/users/action', post({ id: 1, action: 'suspend', reason: '校验权限' }, cookie))).status, 403);
+  assert.equal((await request('/api/change-password', post({ password: 'short', confirmation: 'short' }, cookie))).status, 400);
+  const password = 'N3w-owner!password';
+  assert.equal((await request('/api/change-password', post({ password, confirmation: 'Something-Else' }, cookie))).status, 400);
+  const second = await start(t, options);
+  const pending = await second('/api/login', post(credentials));
+  const secondCookie = pending.headers.get('set-cookie').split(';')[0];
+  const race = await Promise.all([
+    request('/api/change-password', post({ password, confirmation: password }, cookie)),
+    second('/api/change-password', post({ password, confirmation: password }, secondCookie)),
+  ]);
+  assert.equal(race.filter(response => response.status === 200).length, 1);
+  assert.equal((await request('/api/session', { headers })).status, 401);
+  assert.equal((await second('/api/session', { headers: { Cookie: secondCookie } })).status, 401);
+  assert.equal((await request('/api/login', post(credentials))).status, 401);
+  const afterRestart = await start(t, options);
+  const remote = post({ secret: password });
+  remote.headers['X-Forwarded-For'] = '192.0.2.5';
+  const updated = await afterRestart('/api/login', remote);
+  assert.equal(updated.status, 200);
+  assert.equal((await updated.json()).mustChangePassword, false);
 });
 
 test('后台默认关闭，玩家登录接口不能直接读取管理数据', async t => {
@@ -54,7 +115,9 @@ test('管理员会话、运行指标、房间概要、用户脱敏、分页与�
   assert.equal((await request('/api/rooms', { headers: { Cookie: 'ww_token=player-session' } })).status, 401);
   assert.equal((await request('/api/login', { ...post({ secret }), headers: { 'Content-Type': 'application/json' } })).status, 403);
   assert.equal((await request('/api/login', post({ secret: 'wrong' }))).status, 401);
-  const login = await request('/api/login', post({ secret }));
+  const changedPassword = await completeSetup(request, secret);
+  assert.equal((await request('/api/login', post({ secret }))).status, 401);
+  const login = await request('/api/login', post({ secret: changedPassword }));
   assert.equal(login.status, 200);
   const setCookie = login.headers.get('set-cookie');
   assert.match(setCookie, /Path=\/admin\/api.*HttpOnly.*Secure.*SameSite=Strict/);
@@ -104,7 +167,7 @@ test('管理员权限、账号停用与恢复、审计和运营配置持久化',
     assert.equal(response.status, 200);
     return response.headers.get('set-cookie').split(';')[0];
   }
-  const owner = await login('admin', secret);
+  const owner = await login('admin', await completeSetup(request, secret));
   const created = await request('/api/operators', post({
     username: 'reviewer', role: 'viewer', action: 'create', reason: '添加只读审核员',
   }, owner));
@@ -136,4 +199,28 @@ test('管理员权限、账号停用与恢复、审计和运营配置持久化',
   const removed = await request('/api/operators', post({ username: 'reviewer', action: 'remove', reason: '审核完成' }, owner));
   assert.equal(removed.status, 200);
   assert.equal((await request('/api/overview', { headers: { Cookie: reader } })).status, 401);
+});
+
+test('公网初始化链接允许使用默认密码，链接缺失、错误和之前的部署密钥均被拒绝', async t => {
+  const fixture = await createTestDb();
+  t.after(() => fixture.close());
+  const secret = randomBytes(32).toString('hex');
+  const setupKey = randomBytes(32).toString('hex');
+  const request = await start(t, { db: fixture.db, rooms: new Map(), secret, setupKey });
+  const forwarded = (password, key) => {
+    const options = post({ secret: password });
+    options.headers['X-Forwarded-Proto'] = 'https';
+    if (key) options.headers['X-Admin-Setup-Key'] = key;
+    return options;
+  };
+  assert.equal((await request('/api/login', forwarded('admin'))).status, 403);
+  assert.equal((await request('/api/login', forwarded('admin', randomBytes(32).toString('hex')))).status, 403);
+  assert.equal((await request('/api/login', forwarded(secret, setupKey))).status, 401);
+  const accepted = await request('/api/login', forwarded('admin', setupKey));
+  assert.equal(accepted.status, 200);
+  const cookie = accepted.headers.get('set-cookie').split(';')[0];
+  const password = 'Moonlight-New-Owner-2026';
+  assert.equal((await request('/api/change-password', post({ password, confirmation: password }, cookie))).status, 200);
+  assert.equal((await request('/api/login', forwarded('admin', setupKey))).status, 401);
+  assert.equal((await request('/api/login', forwarded(password))).status, 200);
 });

@@ -5,6 +5,11 @@ const tabs = { overview: '运行概览', rooms: '房间', users: '用户', stats
 const statuses = { lobby: '等待开局', playing: '对局进行中', finished: '已结算' };
 const number = new Intl.NumberFormat('zh-CN');
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Shanghai' });
+// The initialization key in a URL fragment never travels in the URL or referrer.
+const setupFragment = /^#setup=([a-f0-9]{64})$/i.exec(location.hash);
+let setupKey = setupFragment?.[1];
+if (setupKey) history.replaceState(null, '', location.pathname + location.search);
+
 let view = 'overview';
 let query = '';
 let pages = [null];
@@ -16,7 +21,7 @@ let statsWindow = 7;
 const roleName = { owner: '所有者', operator: '运营', viewer: '只读' };
 const actorCanEdit = () => admin?.role === 'owner' || admin?.role === 'operator';
 const actions = {
-  sign_in: '登录后台', user_suspend: '暂停账号', user_restore: '恢复账号', user_revoke: '撤销会话',
+  sign_in: '登录后台', owner_password_set: '设置所有者密码', user_suspend: '暂停账号', user_restore: '恢复账号', user_revoke: '撤销会话',
   room_close: '关闭房间', room_recover: '处理离线操作', settings_save: '保存运营设置',
   operator_create: '添加管理员', operator_remove: '移除管理员',
 };
@@ -36,12 +41,14 @@ function notice(message, warning = false, target = 'notice') {
   banner.classList.toggle('warning', warning);
 }
 
-function showLogin(message = '') {
+function showLogin(message = '', warning = !!message) {
   requestId++;
   admin = null;
   get('identity').textContent = '';
   get('dashboard').hidden = true;
   get('logout').hidden = true;
+  get('change-password').hidden = true;
+  get('change-password-form').reset();
   get('login').hidden = false;
   get('secret').value = '';
   for (const key of Object.keys(tabs)) if (key !== 'users') get(key).replaceChildren();
@@ -52,13 +59,16 @@ function showLogin(message = '') {
   query = '';
   pages = [null];
   nextPage = null;
-  notice(message, !!message, 'login-status');
+  notice(message, warning, 'login-status');
 }
 
 async function api(path, body) {
   const response = await fetch('/admin/api/' + path, {
     cache: 'no-store', credentials: 'same-origin',
-    ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Request': '1' }, body: JSON.stringify(body) }),
+    ...(body && { method: 'POST', headers: {
+      'Content-Type': 'application/json', 'X-Admin-Request': '1',
+      ...(path === 'login' && setupKey && { 'X-Admin-Setup-Key': setupKey }),
+    }, body: JSON.stringify(body) }),
   });
   const result = await response.json();
   if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
@@ -374,6 +384,17 @@ function select(next) {
   return load();
 }
 
+function showPasswordSetup(profile) {
+  get('identity').textContent = profile.username + ' · ' + roleName[profile.role];
+  get('login').hidden = true;
+  get('dashboard').hidden = true;
+  get('logout').hidden = false;
+  get('secret').value = '';
+  get('change-password').hidden = false;
+  get('change-password-form').reset();
+  notice('', false, 'password-status');
+}
+
 function showDashboard(profile) {
   admin = profile;
   get('identity').textContent = profile.username + ' · ' + roleName[profile.role];
@@ -392,17 +413,36 @@ get('login-form').addEventListener('submit', async event => {
   notice('正在登录…', false, 'login-status');
   try {
     const profile = await api('login', { username: get('username').value.trim().toLowerCase(), secret: get('secret').value.trim() });
+    if (profile.mustChangePassword) return showPasswordSetup(profile);
     showDashboard(profile);
     await select('overview');
   } catch (error) { notice(error.message || '登录失败，请重试', true, 'login-status'); }
   finally { button.disabled = false; }
+});
+get('change-password-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const password = get('new-password').value;
+  const confirmation = get('confirm-password').value;
+  if (password !== confirmation) return notice('两次输入的密码不一致', true, 'password-status');
+  const button = event.currentTarget.querySelector('button');
+  button.disabled = get('logout').disabled = true;
+  notice('正在保存…', false, 'password-status');
+  try {
+    await api('change-password', { password, confirmation });
+    setupKey = undefined;
+    showLogin('密码已更新，请使用新密码登录', false);
+    get('secret').focus();
+  } catch (error) {
+    if (error.status === 401 || error.status === 409) showLogin(error.message);
+    else notice(error.message || '保存失败，请重试', true, 'password-status');
+  } finally { button.disabled = get('logout').disabled = false; }
 });
 get('logout').addEventListener('click', async () => {
   get('logout').disabled = true;
   try { await api('logout', {}); showLogin(); }
   catch (error) {
     if (error.status === 401) showLogin();
-    else notice(error.message || '退出失败，请重试', true);
+    else notice(error.message || '退出失败，请重试', true, get('change-password').hidden ? 'notice' : 'password-status');
   } finally { get('logout').disabled = false; }
 });
 for (const button of document.querySelectorAll('[data-view]')) {
@@ -483,5 +523,9 @@ get('action-form').addEventListener('submit', async event => {
   }
 });
 
-api('overview').then(data => { showDashboard(data.admin); renderOverview(data); })
+api('session').then(profile => {
+  if (profile.mustChangePassword) return showPasswordSetup(profile);
+  showDashboard(profile);
+  return select('overview');
+})
   .catch(error => showLogin(error.status === 401 ? '' : '暂时无法连接后台，请重试'));

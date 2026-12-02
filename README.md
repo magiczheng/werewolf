@@ -225,7 +225,9 @@ Android、iOS 和微信小程序的同房联机样板见 [多端联调说明](mo
 
 ## 管理后台
 
-管理后台入口为 `/admin`。通过 HTTPS 访问，默认关闭。服务端配置 `ADMIN_USERNAME`（默认 `admin`）和 `ADMIN_SECRET` 后重启启用。密钥通过 `openssl rand -hex 32` 生成，保存在服务端环境文件，并使用安全渠道交给管理员。Compose 部署将两项填入服务器的 `.env`，再执行 `docker compose up -d --no-build`。本机 Chromium 可用 `http://localhost:3000/admin` 开发。
+管理后台入口为 `/admin`，默认关闭。新部署可用 `ADMIN_ENABLED=1` 启用，默认管理员账号和初始密码均为 `admin`。默认凭据只允许在直连应用进程的本机浏览器使用，可在服务器上的 Chromium 访问 `http://localhost:3000/admin` 完成改密。完成后可通过 HTTPS 登录公网后台。开启前可配置 `ADMIN_USERNAME` 自定义账号；Docker 端口转发或公网初始化可设置 `ADMIN_SETUP_KEY`，用 `openssl rand -hex 32` 生成，并通过受保护的 `https://你的域名/admin#setup=密钥` 链接使用默认密码。也可以只配置 `ADMIN_SECRET`，用随机初始密码登录并完成改密。两项同时配置时，初始化链接和默认密码生效。
+
+首次登录只能设置新密码或退出。新密码需为 12～128 个字符，改密后初始密码失效。Compose 部署把设置填入服务器的 `.env`，再执行 `docker compose up -d --no-build`。
 
 - 所有者可新增、移除具名管理员。运营可处置用户会话、房间并修改运营配置。只读管理员可查看账号、房间、统计和设置。
 - 用户处置支持暂停登录、恢复登录、撤销所有会话。房间处置支持关闭无在线成员且无进行中对局的房间，以及按房主原有规则跳过已离线超过 60 秒的待操作成员。
