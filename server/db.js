@@ -27,6 +27,34 @@ const schema = [
     state LONGTEXT NOT NULL,
     updated_at BIGINT UNSIGNED NOT NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS admin_accounts (
+    username VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    role ENUM('operator', 'viewer') NOT NULL,
+    salt CHAR(32) CHARACTER SET ascii NOT NULL,
+    password_hash CHAR(128) CHARACTER SET ascii NOT NULL
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS admin_audit (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    occurred_at BIGINT UNSIGNED NOT NULL,
+    actor VARCHAR(32) NOT NULL,
+    action VARCHAR(32) NOT NULL,
+    target VARCHAR(64) NOT NULL,
+    reason VARCHAR(200) NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS user_suspensions (
+    user_id INT UNSIGNED PRIMARY KEY,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS operation_settings (
+    id TINYINT UNSIGNED PRIMARY KEY,
+    value JSON NOT NULL
+  ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS daily_game_metrics (
+    day_key CHAR(10) CHARACTER SET ascii PRIMARY KEY,
+    started INT UNSIGNED NOT NULL DEFAULT 0,
+    finished INT UNSIGNED NOT NULL DEFAULT 0,
+    rejoined INT UNSIGNED NOT NULL DEFAULT 0
+  ) ENGINE=InnoDB`,
 ];
 
 export function databaseOptions(env = process.env) {

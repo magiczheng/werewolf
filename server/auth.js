@@ -7,6 +7,12 @@ const scryptAsync = promisify(scrypt);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BAD_LOGIN = { error: '邮箱或密码错误' };
 const TAKEN_EMAIL = { error: '该邮箱已注册，请直接登录' };
+const SUSPENDED = { error: '账号已暂停登录' };
+export async function isSuspended(connection, id) {
+  const [[row]] = await connection.execute('SELECT user_id FROM user_suspensions WHERE user_id = ?', [id]);
+  return !!row;
+}
+
 const RATE_ERROR = { error: '操作过于频繁，请稍后再试' };
 
 export function normalizeEmail(email) {
@@ -50,6 +56,7 @@ export function createAuth(db, opts = {}) {
   const profile = user => ({ name: user.name, email: user.email, gameId: user.game_id, wechatLinked: !!user.wechat_openid });
 
   async function issue(connection, user) {
+    if (await isSuspended(connection, user.id)) return SUSPENDED;
     const token = randomBytes(32).toString('hex');
     const now = Date.now();
     await connection.execute('INSERT INTO sessions (token, user_id, created_at, last_seen) VALUES (?, ?, ?, ?)',
@@ -105,7 +112,7 @@ export function createAuth(db, opts = {}) {
   async function updateProfile(user, name) {
     const clean = sanitizeName(name);
     if (!clean) return { error: '请输入昵称' };
-    await db.execute('UPDATE users SET name = ? WHERE id = ?', [clean, user.id]);
+    await db.execute('UPDATE users SET name = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM user_suspensions WHERE user_id = ?)', [clean, user.id, user.id]);
     return { name: clean, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked };
   }
 
@@ -124,6 +131,7 @@ export function createAuth(db, opts = {}) {
           `SELECT * FROM users WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY id FOR UPDATE`, ids);
         const source = locked.find(row => row.id === user.id);
         if (!source?.wechat_openid || source.email) return { error: '该账号状态已变化，请重新登录' };
+        if (await isSuspended(connection, source.id)) return SUSPENDED;
         if (mode === 'new') {
           try {
             await connection.execute('UPDATE users SET email = ?, pass_salt = ?, pass_hash = ? WHERE id = ?',
@@ -136,6 +144,7 @@ export function createAuth(db, opts = {}) {
         }
         const current = locked.find(row => row.id === target.id);
         if (!current || current.pass_hash !== target.pass_hash || current.email !== normalized) return BAD_LOGIN;
+        if (await isSuspended(connection, current.id)) return SUSPENDED;
         if (current.wechat_openid) return { error: '该邮箱账号已绑定微信' };
 
         // Adopt the existing email account and revoke sessions of the previous WeChat-only account.
@@ -177,7 +186,8 @@ export function createAuth(db, opts = {}) {
     const now = Date.now();
     const [[user]] = await db.execute(
       `SELECT users.id, email, name, game_id AS gameId, wechat_openid IS NOT NULL AS wechatLinked, last_seen FROM sessions
-       JOIN users ON users.id = sessions.user_id WHERE token = ? AND last_seen >= ?`, [token, now - ttlMs]);
+       JOIN users ON users.id = sessions.user_id WHERE token = ? AND last_seen >= ?
+       AND NOT EXISTS (SELECT 1 FROM user_suspensions WHERE user_id = users.id)`, [token, now - ttlMs]);
     if (now - lastPrune > 60000) {
       lastPrune = now;
       await db.execute('DELETE FROM sessions WHERE last_seen < ?', [now - ttlMs]);

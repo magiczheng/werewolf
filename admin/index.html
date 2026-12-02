@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>月夜俱乐部 · 管理后台</title>
+  <link rel="stylesheet" href="/admin/style.css">
+  <script src="/admin/app.js" type="module"></script>
+</head>
+<body>
+  <div class="shell">
+    <header class="brand">
+      <div class="brand-mark" aria-hidden="true">☾</div>
+      <div><strong>月夜俱乐部</strong><span>管理后台</span></div>
+      <div class="identity"><span id="identity"></span><button id="logout" class="quiet" type="button" hidden>退出</button></div>
+    </header>
+    <main>
+      <section id="login" class="login panel" hidden>
+        <h1>管理员登录</h1>
+        <p class="subtle">使用分配给你的管理员账号和密钥。</p>
+        <form id="login-form">
+          <label for="username">管理员账号</label>
+          <input id="username" required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
+          <label for="secret">管理密钥</label>
+          <input id="secret" type="password" required maxlength="128" autocomplete="current-password">
+          <p id="login-status" role="status" class="notice" hidden></p>
+          <button type="submit" class="primary">登录后台</button>
+        </form>
+      </section>
+      <div id="dashboard" hidden>
+        <nav aria-label="后台模块">
+          <button type="button" data-view="overview" aria-pressed="true">运行概览</button>
+          <button type="button" data-view="rooms" aria-pressed="false">房间</button>
+          <button type="button" data-view="users" aria-pressed="false">用户</button>
+          <button type="button" data-view="stats" aria-pressed="false">运营统计</button>
+          <button type="button" data-view="settings" aria-pressed="false">运营设置</button>
+          <button type="button" data-view="audit" aria-pressed="false" hidden>操作审计</button>
+          <button type="button" data-view="operators" aria-pressed="false" hidden>管理员</button>
+        </nav>
+        <div class="page">
+          <div class="heading">
+            <h1 id="title">运行概览</h1>
+            <button id="refresh" class="quiet" type="button">刷新</button>
+          </div>
+          <p id="notice" role="status" class="notice" hidden></p>
+          <section id="overview"></section>
+          <section id="rooms" hidden></section>
+          <section id="users" hidden>
+            <form id="search-form" role="search">
+              <label for="query">查找用户</label>
+              <div class="search-row">
+                <input id="query" type="search" placeholder="昵称开头或完整邮箱" maxlength="254">
+                <button type="submit" class="primary">搜索</button>
+              </div>
+            </form>
+            <div id="user-list"></div>
+          </section>
+          <section id="stats" hidden></section>
+          <section id="settings" hidden></section>
+          <section id="audit" hidden></section>
+          <section id="operators" hidden></section>
+          <div id="pager" hidden>
+            <button id="previous" class="quiet" type="button">上一页</button>
+            <span id="page-number"></span>
+            <button id="next" class="quiet" type="button">下一页</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+  <dialog id="action-dialog" aria-labelledby="action-title">
+    <form id="action-form">
+      <h2 id="action-title"></h2>
+      <p id="action-detail" class="subtle"></p>
+      <div id="action-fields"></div>
+      <label id="reason-label" for="reason">操作原因</label>
+      <textarea id="reason" name="reason" required minlength="2" maxlength="200" rows="3" placeholder="会记录到操作审计"></textarea>
+      <p id="action-status" class="notice warning" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button id="cancel" type="button" class="quiet">取消</button>
+        <button id="confirm" type="submit" class="primary">确认执行</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

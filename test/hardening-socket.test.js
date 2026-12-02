@@ -195,3 +195,28 @@ test('重启恢复旧 PK 存档：合资格玩家已投齐时自动结算，不�
   assert.equal(restored.voteHistory.at(-1).kind, '放逐 PK');
   assert.equal(restored.voteHistory.at(-1).ballots.length, 7);
 });
+
+test('运营维护只暂停建房，推荐板子生效，在线房间无法被后台关闭', async t => {
+  const f = await fixture(t);
+  const host = await create(f);
+  const guest = await f.connect();
+  await f.register(guest);
+  const board = { playerCount: 10, roles: { wolf: 3, villager: 3, seer: 1, witch: 1, hunter: 1, guard: 1 } };
+  await f.runtime.saveOperations({ pauseCreation: true, announcement: '', board }, async () => {});
+  assert.match((await call(guest, 'createRoom', { settings })).error, /暂停创建/);
+  assert.equal((await call(guest, 'joinRoom', { code: host.code })).ok, true);
+  const rejectClose = await f.runtime.manageRoom(host.code, 'close', async () => assert.fail('拒绝的操作不应持久化'));
+  assert.match(rejectClose.error, /无人在线/);
+
+  await f.runtime.saveOperations({ pauseCreation: false, announcement: '', board }, async () => {});
+  const created = await call(guest, 'createRoom');
+  assert.equal(created.ok, true);
+  assert.equal(f.runtime.rooms.get(created.roomCode).settings.playerCount, 10);
+  assert.deepEqual(f.runtime.rooms.get(created.roomCode).settings.roles.guard, 1);
+  guest.socket.close();
+  await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal((await f.runtime.manageRoom(created.roomCode, 'close', async () => {})).ok, true);
+  await f.restart();
+  assert.equal(f.runtime.rooms.has(created.roomCode), false);
+  assert.equal(f.runtime.getOperations().board.playerCount, 10);
+});

@@ -143,6 +143,11 @@ export function buildSettingsForm(initial) {
   return {
     root,
     getConfig: () => JSON.parse(JSON.stringify(st)),
+    applyBoard(board) {
+      st.playerCount = board.playerCount;
+      st.roles = { ...board.roles };
+      render();
+    },
     get valid() { return summarizeBoard(st.roles, st.playerCount).valid; },
     set onChange(fn) { onChange = fn; },
   };

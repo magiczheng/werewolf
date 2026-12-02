@@ -11,6 +11,7 @@ import {
   TEST_ACCOUNT_COUNT, TEST_ACCOUNT_PASSWORD, testAccountEmail,
 } from './config.js';
 import { initSocket } from './socket.js';
+import { createAdminRouter } from './admin.js';
 import { openDb } from './db.js';
 import { wechatLoginConfig, createWeChatCodeExchange } from './wechat.js';
 import { seedAndLog } from './seed.js';
@@ -85,6 +86,9 @@ const runtime = await initSocket(server, { db, auth: {
   wechatAppId: wechat?.appId,
   exchangeWeChatCode: createWeChatCodeExchange(wechat),
 } });
+
+app.get('/api/operations', (_req, res) => res.set('Cache-Control', 'no-store').json(runtime.getOperations()));
+app.use('/admin', createAdminRouter({ db, runtime }));
 
 // 测试账号种子在开始监听前准备好
 if (SEED_ACCOUNTS) await seedAndLog(db);

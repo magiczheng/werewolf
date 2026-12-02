@@ -70,13 +70,19 @@ export function renderHome(root, { onLogout }) {
 
   let initialSettings = { playerCount: DEFAULT_PLAYER_COUNT, judgeMode: false,
     roles: { ...DEFAULT_BOARDS[DEFAULT_PLAYER_COUNT] }, rules: { ...DEFAULT_RULES } };
+  let hasSavedBoard = false;
   try {
     const saved = JSON.parse(store.get('ww_last_settings') || 'null');
-    if (saved && DEFAULT_BOARDS[saved.playerCount] && saved.roles && saved.rules) initialSettings = saved;
+    if (saved && DEFAULT_BOARDS[saved.playerCount] && saved.roles && saved.rules) {
+      initialSettings = saved;
+      hasSavedBoard = true;
+    }
   } catch (_e) { /* Invalid saved preferences fall back to the standard board. */ }
   const settingsForm = buildSettingsForm(initialSettings);
 
+  let pauseCreation = false;
   async function createRoom() {
+    if (pauseCreation) return;
     if (busy || !settingsForm.valid) return;
     const name = nameInput.value.trim();
     if (!name) return toast('请输入昵称', true);
@@ -85,8 +91,9 @@ export function renderHome(root, { onLogout }) {
     setPlayerName(name);
     try {
       const res = await net.emit('createRoom', { name, settings: settingsForm.getConfig() });
+      store.set('ww_last_settings', JSON.stringify(settingsForm.getConfig()));
       store.set('ww_last_room', res.roomCode);
-    } catch (e) { toast(e.message, true); } finally { busy = false; setPending(tab === 'join' ? joinBtn : createBtn, false); createBtn.disabled = !settingsForm.valid; }
+    } catch (e) { toast(e.message, true); } finally { busy = false; setPending(tab === 'join' ? joinBtn : createBtn, false); createBtn.disabled = pauseCreation || !settingsForm.valid; }
   }
 
   async function joinRoom() {
@@ -102,8 +109,12 @@ export function renderHome(root, { onLogout }) {
       await net.emit('joinRoom', { code, name });
       store.set('ww_last_room', code);
       clearDraft('home-room');
-    } catch (e) { toast(e.message, true); } finally { busy = false; setPending(tab === 'join' ? joinBtn : createBtn, false); createBtn.disabled = !settingsForm.valid; }
+    } catch (e) { toast(e.message, true); } finally { busy = false; setPending(tab === 'join' ? joinBtn : createBtn, false); createBtn.disabled = pauseCreation || !settingsForm.valid; }
   }
+
+  const recommended = el('button', { class: 'btn-ghost', type: 'button', hidden: true }, '采用推荐板子');
+  const operationsNotice = el('p', { class: 'card glass hint', role: 'status', hidden: true,
+    style: { overflowWrap: 'anywhere' } });
 
   function buildPanel() {
     const form = tab === 'join'
@@ -116,6 +127,7 @@ export function renderHome(root, { onLogout }) {
       : el('form', { class: 'card glass col create-form', submit: (e) => { e.preventDefault(); createRoom(); } }, [
         el('div', { class: 'field' }, [el('label', { for: 'home-name' }, '你的昵称'), nameInput]),
         settingsForm.root,
+        recommended,
         createBtn,
       ]);
     return form;
@@ -124,13 +136,31 @@ export function renderHome(root, { onLogout }) {
   // 板子人数不匹配时直接禁用创建按钮，而不是等他点下去再被服务端拒绝
   const joinBtn = el('button', { class: 'btn-primary btn-big', type: 'submit' }, '进入房间');
   const createBtn = el('button', { class: 'btn-primary btn-big', type: 'submit' }, '创建房间');
-  function syncCreateButton({ ok }) {
-    if (ok) store.set('ww_last_settings', JSON.stringify(settingsForm.getConfig()));
-    createBtn.disabled = busy || !ok;
-    createBtn.textContent = ok ? '创建房间' : '角色配置不合法';
+  function syncCreateButton({ ok }, save = true) {
+    if (ok && save) store.set('ww_last_settings', JSON.stringify(settingsForm.getConfig()));
+    createBtn.disabled = pauseCreation || busy || !ok;
+    createBtn.textContent = pauseCreation ? '暂时无法创建房间' : ok ? '创建房间' : '角色配置不合法';
   }
   settingsForm.onChange = syncCreateButton;
-  syncCreateButton({ ok: settingsForm.valid });
+  syncCreateButton({ ok: settingsForm.valid }, false);
+  fetch('/api/operations', { cache: 'no-store', signal: AbortSignal.timeout(3000) })
+    .then(response => response.ok ? response.json() : null)
+    .then(config => {
+      if (!config || !operationsNotice.isConnected) return;
+      pauseCreation = config.pauseCreation;
+      const text = [config.announcement, pauseCreation ? '当前暂停创建房间，已有房间仍可加入。' : ''].filter(Boolean);
+      operationsNotice.textContent = text.join(' ');
+      operationsNotice.hidden = !text.length;
+      syncCreateButton({ ok: settingsForm.valid }, false);
+      if (!config.board) return;
+      const choose = () => settingsForm.applyBoard(config.board);
+      if (!busy && !hasSavedBoard && !store.get('ww_last_settings') && !settingsForm.root.querySelector('dialog[open]')) {
+        choose();
+      } else {
+        recommended.hidden = false;
+        recommended.addEventListener('click', () => { if (!busy) choose(); });
+      }
+    }).catch(() => { /* The built-in board remains usable when this optional request fails. */ });
 
   root.appendChild(el('div', { class: 'view home-view view-enter' }, [
     atmosphere({ compact: true }),
@@ -150,6 +180,7 @@ export function renderHome(root, { onLogout }) {
         click: () => { if (busy) return; tab = 'join'; rerender(); },
       }, '加入房间'),
     ]),
+    operationsNotice,
     buildPanel(),
     versionBadge(),
     ]),

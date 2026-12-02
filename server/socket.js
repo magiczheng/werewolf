@@ -7,6 +7,7 @@ import { ROOM_IDLE_TTL, SKIP_ROLE_REVEAL, TRUSTED_PROXIES, MAX_ROOMS } from './c
 import { transaction } from './db.js';
 import { createAuth, sanitizeName } from './auth.js';
 import { createRoomStore, serializeRoom, restoreRoom } from './roomStore.js';
+import { readOperations, recordMetrics } from './operations.js';
 import { initRealtime } from './realtime.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -38,6 +39,7 @@ export async function initSocket(server, opts) {
   let batch = null;
   let closing = false;
   let roomQueue = Promise.resolve();
+  let operations = await readOperations(database);
 
   // The engine mutates memory synchronously. Keep all commands, disconnects and
   // ticks ordered until their MySQL writes commit, including across sockets.
@@ -92,21 +94,33 @@ export async function initSocket(server, opts) {
   function rememberBinding(socket) {
     if (!batch.bindings.has(socket)) batch.bindings.set(socket, [socket.data.roomCode, socket.data.playerId]);
   }
-  async function commitRooms(affected, work) {
+  async function commitRooms(affected, work, extra) {
     const before = new Map(affected.filter(Boolean).map(room => [room.code, serializeRoom(room)]));
-    const changes = { dirty: new Set(), bindings: new Map() };
+    const previousGames = new Map(affected.filter(Boolean).map(room => [room.code, {
+      id: room.gameId, started: room.gameStarted, finished: !!room.gameOver,
+    }]));
+    const changes = { dirty: new Set(), bindings: new Map(), rejoined: 0 };
     batch = changes;
     let result;
     try {
       result = work();
       batch = null;
-      if (changes.dirty.size) {
+      if (changes.dirty.size || extra) {
         await transaction(database, async connection => {
+          let started = 0;
+          let finished = 0;
           for (const code of changes.dirty) {
             const room = rooms.get(code);
-            if (room) await store.save(room, connection);
-            else await store.remove(code, connection);
+            if (room) {
+              const previous = previousGames.get(code);
+              const sameGame = previous?.id === room.gameId;
+              if (room.gameStarted && (!sameGame || !previous.started)) started++;
+              if (room.gameOver && (!sameGame || !previous.finished)) finished++;
+              await store.save(room, connection);
+            } else await store.remove(code, connection);
           }
+          await recordMetrics(connection, { started, finished, rejoined: changes.rejoined });
+          if (extra) await extra(connection);
         });
       }
     } catch (error) {
@@ -186,11 +200,14 @@ export async function initSocket(server, opts) {
 
   const commands = {
     createRoom(socket, payload) {
+      if (operations.pauseCreation) throw new ClientError('当前暂停创建房间，已有房间仍可加入');
       maySwitch(socket);
       if (limited('create:' + socket.data.user.gameId, 6)) throw new ClientError('创建房间过于频繁');
       if (rooms.size >= (opts.maxRooms || MAX_ROOMS)) throw new ClientError('房间数量已达上限，请稍后再试');
       let settings;
-      try { settings = buildSettings(payload.settings); } catch (error) { throw new ClientError(error.message); }
+      const input = payload.settings || operations.board || {};
+      const defaults = !input.roles && +input.playerCount === operations.board?.playerCount ? operations.board.roles : undefined;
+      try { settings = buildSettings({ ...input, roles: input.roles || defaults }); } catch (error) { throw new ClientError(error.message); }
       detach(socket, { remove: true });
       let code;
       do { code = Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join(''); } while (rooms.has(code));
@@ -215,6 +232,8 @@ export async function initSocket(server, opts) {
       if (roomOf(socket) !== room) detach(socket, { remove: true });
       if (!room.players.has(pid)) apply(room.addPlayer(pid, sanitizeName(payload.name) || socket.data.user.name));
       else if (!room.gameStarted) room.players.get(pid).name = sanitizeName(payload.name) || room.players.get(pid).name;
+      const player = room.players.get(pid);
+      if (room.gameStarted && !room.gameOver && !player.connected && player.disconnectedAt) batch.rejoined++;
       attach(socket, room, pid);
       changed(room);
       return { ok: true };
@@ -434,6 +453,47 @@ export async function initSocket(server, opts) {
   server.once('close', stop);
   return {
     io, rooms, roomSockets, sweep,
+    getOperations: () => operations,
+    saveOperations: (settings, audit) => ordered(async () => {
+      await transaction(database, async connection => {
+        await connection.execute(
+          'INSERT INTO operation_settings (id, value) VALUES (1, ?) AS updated ON DUPLICATE KEY UPDATE value = updated.value',
+          [JSON.stringify(settings)]);
+        await audit(connection);
+      });
+      operations = settings;
+    }),
+    manageRoom: (code, action, audit) => ordered(async () => {
+      const room = getRoom(code);
+      if (!room) return { error: '房间已不存在' };
+      if (action === 'close' && (hasConnections(code) || (room.gameStarted && !room.gameOver))) {
+        return { error: '只能关闭无人在线且没有进行中对局的房间' };
+      }
+      if (action === 'recover' && (!room.gameStarted || room.gameOver)) return { error: '没有进行中的对局' };
+      try {
+        return await commitRooms([room], () => {
+          if (action === 'recover') return apply(room.recoverOffline(room.hostPlayerId, Date.now(), '管理员'));
+          rooms.delete(code);
+          changed(room);
+          return { ok: true };
+        }, audit);
+      } catch (error) {
+        if (error instanceof ClientError) return { error: error.message };
+        throw error;
+      }
+    }),
+    dropAccountConnections: (id, mutate) => ordered(async () => {
+      const result = await mutate();
+      if (!result.error) {
+        for (const socket of [...connections]) {
+          if (socket.data.user?.id === id) {
+            socket.emit('sessionExpired');
+            socket.disconnect(true);
+          }
+        }
+      }
+      return result;
+    }),
     close: async () => {
       stop();
       await closeRealtime();
