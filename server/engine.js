@@ -347,7 +347,7 @@ export class Room {
     return { ok: true };
   }
 
-  recoverOffline(playerId, now = Date.now(), actor = '房主') {
+  recoverOffline(playerId, now = Date.now(), initiator = '房主') {
     if (playerId !== this.hostPlayerId || this.settings.judgeMode) return { error: '仅自动模式房主可处理离线操作' };
     const offline = p => p && !p.connected && p.disconnectedAt && now - p.disconnectedAt >= 60000;
     let handled = false;
@@ -370,13 +370,13 @@ export class Room {
         : this._playerAt(this.phaseState.speakerSeat || this.phaseState.seat);
       const wolvesOffline = this.phase === PHASE.NIGHT_WOLVES && this._liveWolves().length && this._liveWolves().every(offline);
       if ((actor && offline(actor)) || wolvesOffline) {
-        this._news(actor + '确认：本阶段离线操作按空过处理');
+        this._news(initiator + '确认：本阶段离线操作按空过处理');
         this.advance();
         return { ok: true };
       }
     }
     if (!handled) return { error: '没有离线满 60 秒且待操作的成员；部分狼人离线时请等待队友重连' };
-    this._news(actor + '确认：离线成员本阶段按确认身份、不上警或弃票处理');
+    this._news(initiator + '确认：离线成员本阶段按确认身份、不上警或弃票处理');
     this._maybeComplete();
     this.touch();
     return { ok: true };

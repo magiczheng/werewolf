@@ -80,6 +80,17 @@ test('离线处理需房主确认且等待满一分钟，在线选择不受影�
   assert.equal(room.voteState.votes.get('p3'), 0); assert.equal(room.voteState.votes.get('p2'), 4);
 });
 
+test('后台恢复离线发言继续推进，并以管理员名义播报', () => {
+  const room = setup();
+  room.phase = 'dayTalk';
+  room.phaseState = { speakerSeat: 3 };
+  room.setConnected('p3', false);
+  room.players.get('p3').disconnectedAt = Date.now() - 60001;
+  assert.equal(room.recoverOffline('p1', Date.now(), '管理员').ok, true);
+  assert.equal(room.phase, 'dayVote');
+  assert.ok(room.news.some(entry => entry.text === '管理员确认：本阶段离线操作按空过处理'));
+});
+
 test('对局存档保留 Map、Set、药水、身份、待处理事件及去重回执', () => {
   const room = setup(true); room.phase = 'sheriffVote';
   room.sheriffState = { onPodium: new Set([1, 2]), withdrawn: new Set([3]), votes: new Map([['p4', 2]]), pkCandidates: [] };
