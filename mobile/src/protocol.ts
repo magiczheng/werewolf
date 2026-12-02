@@ -1,8 +1,12 @@
-export interface Session {
-  token: string;
+export interface AccountProfile {
   email: string | null;
   name: string;
   gameId: string;
+  wechatLinked?: boolean;
+}
+
+export interface Session extends AccountProfile {
+  token: string;
 }
 
 export interface ActionContext {

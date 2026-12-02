@@ -37,6 +37,6 @@ npm run dev
 
 在微信公众平台的「开发管理 → 开发设置」取得小程序 AppID 和 AppSecret。在后端设置 `WECHAT_APP_ID`、`WECHAT_APP_SECRET` 并重启服务。开发者工具使用同一个 AppID。保留现有游戏服务器的 **socket 合法域名**，客户端通过该连接提交一次性登录凭证，由后端通过 HTTPS 请求微信登录接口。AppSecret 只配置在服务器，构建小程序时只需要 `VITE_WW_SERVER`。
 
-首次登录会按小程序 AppID 和微信 OpenID 创建账号，后续用同一个微信号进入会恢复同一游戏身份。应用不会读取微信头像或昵称，房间昵称可在建房或加入时填写。邮箱入口可用于现有邮箱账号，微信和邮箱账号分别登录。 [微信小程序登录文档](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html)
+首次登录会按小程序 AppID 和微信 OpenID 创建账号，后续用同一个微信号进入会恢复同一游戏身份。应用不会读取微信头像或昵称，房间昵称可在建房或加入时填写。账号设置支持修改默认昵称。微信登录后可开通一个新邮箱，将邮箱和密码添加到当前账号，也可验证已有邮箱账号的密码后绑定，沿用已有邮箱账号的游戏身份。已有邮箱绑定须先退出房间，每个邮箱账号只关联一个微信身份。 [微信小程序登录文档](https://developers.weixin.qq.com/miniprogram/dev/framework/open-ability/login.html)
 
 真机验证时，先用同一微信号退出再登录，确认席位身份一致，再验证入座、领身份、投票、锁屏恢复和断网重连。

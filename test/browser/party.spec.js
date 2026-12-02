@@ -54,6 +54,18 @@ test('首屏建房、独立角色和规则面板、配置记忆', async ({ page 
   await noOverflow(page);
 });
 
+test('网页账号设置保存昵称，建房和加入时带入', async ({ page }) => {
+  await register(page);
+  await page.getByRole('button', { name: '账号设置' }).click();
+  await page.getByLabel('游戏昵称').fill('月下听雨');
+  await page.getByRole('button', { name: '保存昵称' }).click();
+  await expect(page.getByRole('status').filter({ hasText: '昵称已保存' })).toBeVisible();
+  await page.getByRole('button', { name: '返回', exact: true }).click();
+  await expect(page.getByLabel('你的昵称')).toHaveValue('月下听雨');
+  await page.getByRole('button', { name: '加入房间', exact: true }).click();
+  await expect(page.getByLabel('昵称', { exact: true })).toHaveValue('月下听雨');
+});
+
 test('快速重复点击只创建一个房间', async ({ page }) => {
   let creates = 0;
   page.on('websocket', socket => socket.on('framesent', ({ payload }) => { if (typeof payload === 'string' && /^42\d*\["createRoom"/.test(payload)) creates++; }));

@@ -131,6 +131,7 @@ test('微信快速登录通过服务端兑换凭证，重复登录保持同一�
     ['first-code', { openid: 'player_OpenId', session_key: 'server-only' }],
     ['second-code', { openid: 'player_OpenId' }],
     ['other-code', { openid: 'other_OpenId' }],
+    ['new-email-code', { openid: 'new_EmailOpenId' }],
     ['expired-code', { errcode: 40163 }],
   ]);
   const exchangeWeChatCode = createWeChatCodeExchange(config, async url => {
@@ -158,7 +159,7 @@ test('微信快速登录通过服务端兑换凭证，重复登录保持同一�
   assert.equal(first.name, second.name);
   assert.equal(first.email, null);
   assert.notEqual(first.token, second.token);
-  assert.deepEqual(Object.keys(first).sort(), ['email', 'gameId', 'name', 'ok', 'token']);
+  assert.deepEqual(Object.keys(first).sort(), ['email', 'gameId', 'name', 'ok', 'token', 'wechatLinked']);
 
   const { roomCode } = await a.command('createRoom', { settings: { playerCount: 9 } });
   assert.equal((await a.command('sit', { seat: 1 }, { contextual: true })).ok, true);
@@ -173,4 +174,37 @@ test('微信快速登录通过服务端兑换凭证，重复登录保持同一�
   assert.notEqual(other.gameId, first.gameId);
   const [[{ n }]] = await fixture.db.query('SELECT COUNT(*) AS n FROM users');
   assert.equal(n, 2);
+
+  assert.equal((await a.command('getProfile')).wechatLinked, true);
+  assert.match((await a.command('updateProfile', { name: '   <>' })).error, /昵称/);
+  const edited = await a.command('updateProfile', { name: '  月白  ' });
+  assert.equal(edited.name, '月白');
+  assert.equal((await returning.command('getProfile')).name, '月白');
+
+  const targetClient = await connect(url, null, t);
+  const target = await targetClient.command('register', { email: 'bound@ww.test', password: 'secret123', name: '旧邮箱玩家' });
+  const link = { mode: 'existing', email: target.email, password: 'secret123' };
+  assert.match((await a.command('linkEmail', link)).error, /退出房间/);
+  await returning.close();
+  assert.equal((await a.command('leaveRoom', {}, { contextual: true })).ok, true);
+  assert.match((await a.command('linkEmail', { ...link, password: 'wrong-password' })).error, /密码/);
+  const merged = await a.command('linkEmail', link);
+  assert.equal(merged.gameId, target.gameId);
+  assert.equal(merged.name, '旧邮箱玩家');
+  assert.equal(merged.email, target.email);
+  assert.ok(merged.token && merged.token !== first.token);
+  assert.equal((await a.command('getProfile')).gameId, target.gameId);
+  assert.equal((await b.command('getProfile')).error, '请先登录，登录已失效');
+  assert.equal((await targetClient.command('getProfile')).wechatLinked, true);
+  assert.equal((await stranger.command('linkEmail', link)).error, '该邮箱账号已绑定微信');
+
+  const fresh = await connect(url, null, t);
+  const wxOnly = await fresh.command('loginWeChat', { code: 'new-email-code' });
+  assert.match((await fresh.command('linkEmail', { ...link, mode: 'new' })).error, /已注册/);
+  const added = await fresh.command('linkEmail', { mode: 'new', email: ' New@ww.test ', password: 'another123' });
+  assert.equal(added.email, 'new@ww.test');
+  assert.equal(added.gameId, wxOnly.gameId);
+  assert.equal(added.name, wxOnly.name);
+  const byMail = await targetClient.command('login', { email: added.email, password: 'another123' });
+  assert.equal(byMail.gameId, wxOnly.gameId);
 });

@@ -322,7 +322,13 @@ select.input { appearance: none; background-image: none; cursor: pointer; }
   border-radius: var(--r-sm);
   font-size: 13px;
 }
-.account-name { font-weight: 600; color: var(--ink); }
+.account-name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.account-entry { flex: none; min-height: 44px; }
+.account-bar .account-title { margin: 0; text-align: start; }
+.account-settings .hint { margin: 0; }
+.account-settings-email { border-top: 1px solid var(--glass-brd); padding-top: 12px; overflow-wrap: anywhere; }
+.account-settings-email p { margin: 0; }
+.account-logout { align-self: center; min-height: 44px; }
 
 /* ---------- 开关 ---------- */
 

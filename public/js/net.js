@@ -202,6 +202,12 @@ export const net = {
     return res;
   },
 
+  async updateProfile(name) {
+    const result = await this.emit('updateProfile', { name });
+    saveSession(result);
+    return result;
+  },
+
   /** 退出登录：服务端销毁会话，本地清空；同时离开当前房间（自动重连回房也会失效）。 */
   async logout() {
     try { await this.emit('logout', {}); } catch (_e) { /* 断线时也允许本地登出 */ }

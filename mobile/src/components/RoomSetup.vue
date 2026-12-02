@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   DEFAULT_BOARDS, DEFAULT_PLAYER_COUNT, DEFAULT_RULES, PLAYER_COUNTS, ROLE_KEYS, ROLE_META, RULES_LABELS,
 } from '../../../public/js/constants.js';
@@ -10,6 +10,9 @@ const props = defineProps<{ accountName: string; disabled: boolean; busy: boolea
 const emit = defineEmits<{ create: [name: string, settings: RoomSettings] }>();
 const boards: Record<number, Record<string, number>> = DEFAULT_BOARDS;
 const nickname = ref(props.accountName);
+watch(() => props.accountName, (value, previous) => {
+  if (nickname.value === previous) nickname.value = value;
+});
 const settings = ref<RoomSettings>({
   playerCount: DEFAULT_PLAYER_COUNT, judgeMode: false,
   roles: { ...boards[DEFAULT_PLAYER_COUNT] }, rules: { ...DEFAULT_RULES },
@@ -62,7 +65,7 @@ function submit() {
   <view class="setup">
     <view class="setup-card">
       <view class="setup-field">
-        <text class="setup-label">你的昵称</text>
+        <text class="setup-label">本局昵称</text>
         <input v-model="nickname" class="setup-input" placeholder="你的昵称" maxlength="12" :disabled="busy" />
       </view>
       <view class="setup-line">

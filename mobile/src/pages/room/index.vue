@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { onHide, onLoad, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app';
+import AccountSettings from '../../components/AccountSettings.vue';
 import RoomSetup from '../../components/RoomSetup.vue';
 import SeatTable from '../../components/SeatTable.vue';
 import RoomSheet from '../../components/RoomSheet.vue';
@@ -11,7 +12,7 @@ import { useRoom } from '../../room';
 import { inviteCode } from '../../protocol';
 import type { Player } from '../../protocol';
 
-const { session, state, status, feedback, error, busy, resume, pause, authenticate, authenticateWeChat, enter, createRoom, action, logout } = useRoom();
+const { session, state, status, feedback, error, busy, resume, pause, authenticate, authenticateWeChat, updateProfile, linkEmail, enter, createRoom, action, logout } = useRoom();
 const email = ref('');
 const password = ref('');
 const name = ref('');
@@ -24,6 +25,7 @@ emailMode.value = false;
 // #endif
 
 const homeTab = ref<'create' | 'join'>('create');
+const accountOpen = ref(false);
 const joinName = ref('');
 const sheet = ref<'more' | 'records' | 'news' | null>(null);
 const confirmation = ref<{ title: string; content: string; event: string; payload: object; label?: string; phaseId: string; gameId: string } | null>(null);
@@ -90,18 +92,26 @@ const actionHeading = computed(() => {
   return state.value?.activity.label;
 });
 watch(() => state.value?.phaseId, () => { roleVisible.value = false; selectingBlast.value = false; });
-watch(() => session.value?.name, value => { joinName.value = value || ''; }, { immediate: true });
+watch(() => session.value?.name, (value, previous) => {
+  if (!joinName.value || joinName.value === previous) joinName.value = value || '';
+}, { immediate: true });
+watch(session, value => { if (!value) accountOpen.value = false; });
+function clearNotice() { error.value = ''; feedback.value = ''; }
+function toggleAccount(open: boolean) {
+  clearNotice();
+  accountOpen.value = open;
+}
 watch([status, busy, scannedCode], ([connection, submitting, invite]) => {
   if (connection !== 'online' || submitting || !invite) return;
   scannedCode.value = '';
-  if (!state.value) void enter(invite, joinName.value.trim());
+  if (!state.value && !accountOpen.value) void enter(invite, joinName.value.trim());
 });
 onLoad(options => {
   code.value = inviteCode(options?.room || '');
   if (code.value) homeTab.value = 'join';
 });
 onShow(resume);
-function hide() { roleVisible.value = false; judgeRolesVisible.value = false; selectingBlast.value = false; confirmation.value = null; pause(); }
+function hide() { accountOpen.value = false; roleVisible.value = false; judgeRolesVisible.value = false; selectingBlast.value = false; confirmation.value = null; pause(); }
 onHide(hide);
 onUnload(hide);
 // #ifdef MP-WEIXIN
@@ -114,7 +124,8 @@ onShareAppMessage(() => ({
 function changeLoginMode() {
   register.value = false;
   emailMode.value = !emailMode.value;
-  error.value = '';
+  password.value = '';
+  clearNotice();
 }
 function signIn() {
   if (!email.value.trim() || !password.value) { error.value = '请输入邮箱和密码'; return; }
@@ -164,7 +175,7 @@ const stageLabel = computed(() => {
   if (busy.value) return '提交中';
   if (selectingBlast.value) return '自爆';
   if (state.value?.gameOver) return '结算';
-  return myVote.value ? '已投票' : '当前阶段';
+  return myVote.value ? '已投票' : '行动';
 });
 const stageMessage = computed(() => {
   if (error.value) return error.value;
@@ -174,7 +185,7 @@ const stageMessage = computed(() => {
   }
   if (selectingBlast.value) return actionHeading.value;
   if (myVote.value || feedback.value) return myVote.value || feedback.value;
-  if (state.value?.gameOver) return '座位图已揭示所有玩家身份';
+  if (state.value?.gameOver) return '';
   return actionHeading.value;
 });
 function confirm(title: string, content: string, event: string, payload: object, label?: string) {
@@ -302,29 +313,33 @@ function tapSeat(target: number) {
       </view>
     </template>
 
+    <AccountSettings v-else-if="accountOpen && !state" :account="session" :disabled="unavailable" :busy="busy"
+      :error="error" :feedback="feedback" :update="updateProfile" :link="linkEmail"
+      @close="toggleAccount(false)" @clear-notice="clearNotice" @logout="logout" />
+
     <template v-else-if="!state">
       <view class="room-title home-title">
         <image class="home-art" src="/static/club-night.jpg" mode="aspectFill" />
         <view class="home-scrim" />
-        <view class="home-copy"><text class="heading">{{ homeTab === 'create' ? '创建房间' : '加入房间' }}</text><text class="subtle account">{{ session.name }}</text></view>
-        <button class="quiet" :disabled="unavailable" @tap="logout">退出登录</button>
+        <view class="home-copy"><text class="heading">游戏房间</text><text class="subtle account">{{ session.name }}</text></view>
+        <button class="secondary compact account-entry" :disabled="busy" @tap="toggleAccount(true)">账号设置 <text aria-hidden="true">›</text></button>
       </view>
       <view class="tabs">
-        <button :class="{ active: homeTab === 'create' }" :disabled="busy" @tap="homeTab = 'create'">创建房间</button>
-        <button :class="{ active: homeTab === 'join' }" :disabled="busy" @tap="homeTab = 'join'">加入房间</button>
+        <button :class="{ active: homeTab === 'create' }" :aria-pressed="homeTab === 'create'" :disabled="busy" @tap="homeTab = 'create'">创建房间</button>
+        <button :class="{ active: homeTab === 'join' }" :aria-pressed="homeTab === 'join'" :disabled="busy" @tap="homeTab = 'join'">加入房间</button>
       </view>
       <view v-if="feedback || error" class="notice home-notice" :class="{ warning: error }">{{ error || feedback }}</view>
       <RoomSetup v-show="homeTab === 'create'" :account-name="session.name" :disabled="unavailable" :busy="busy" @create="createRoom" />
       <view v-if="homeTab === 'join'" class="panel stack join-panel">
-        <view class="field-group">
-          <text class="field-label">你的昵称</text>
-          <input v-model="joinName" class="field" placeholder="其他人看到的名字" maxlength="12" />
-        </view>
-        <view class="field-group">
+        <view class="field-group join-code">
           <text class="field-label">房间号</text>
-          <input v-model="code" class="field code-field" placeholder="输入 6 位房间号" maxlength="6" confirm-type="go" @confirm="join" />
+          <input v-model="code" class="field code-field" aria-label="房间号" placeholder="输入 6 位房间号" maxlength="6" confirm-type="go" @confirm="join" />
         </view>
-        <button class="primary" :disabled="unavailable" @tap="join">{{ busy ? '正在加入…' : '进入房间' }}</button>
+        <view class="field-group">
+          <text class="field-label">本局昵称</text>
+          <input v-model="joinName" class="field" aria-label="本局昵称" placeholder="默认使用账号昵称" maxlength="12" />
+        </view>
+        <button class="primary" :disabled="unavailable || !inviteCode(code)" @tap="join">{{ busy ? '正在加入…' : '进入房间' }}</button>
         <!-- #ifndef H5 -->
         <button class="secondary" :disabled="unavailable" @tap="scan">扫描房间二维码</button>
         <!-- #endif -->
@@ -348,17 +363,7 @@ function tapSeat(target: number) {
         <view class="identity-copy"><text class="identity-name">{{ me?.roleName }}</text><text class="identity-description">{{ me?.roleDesc }}</text></view>
       </view>
 
-      <view class="board-panel">
-        <view class="board-title">
-          <text class="board-heading">{{ lobby ? '选择你的座位' : state.gameOver ? '胜负与身份' : '对局座位图' }}</text>
-          <text class="board-count">{{ lobby ? seated + '/' + state.players.length : me?.isJudge ? '法官' : me?.seat ? '你 · ' + me.seat + ' 号' : '' }}</text>
-        </view>
-        <view v-if="lobby" class="progress"><view class="progress-fill" :style="{ width: seated / state.players.length * 100 + '%' }" /></view>
-        <SeatTable :seats="seatTiles" :night="night" :lobby="lobby" :finished="!!state.gameOver" :sitting-seat="sittingSeat" @choose="tapSeat" />
-        <view v-if="lobby" class="waiting">{{ state.waiting.length ? '待入座 · ' + state.waiting.map(player => player.name).join('、') : '' }}</view>
-      </view>
-
-      <view class="stage-status" :class="{ warning: error, submitted: !lobby && (myVote || feedback) }" aria-live="polite">
+      <view v-if="stageMessage" class="stage-status" :class="{ warning: error, submitted: !lobby && (myVote || feedback) }" aria-live="polite">
         <text class="stage-tag">{{ stageLabel }}</text>
         <view class="status-content">
           <text class="stage-text">{{ stageMessage }}</text>
@@ -370,6 +375,17 @@ function tapSeat(target: number) {
           <text v-if="priv?.seerResult && status === 'online'" class="stage-progress">本夜查验 · {{ seatName(priv.seerResult.seat) }} · {{ priv.seerResult.camp === 'wolf' ? '狼人' : '好人' }}</text>
         </view>
       </view>
+
+      <view class="board-panel">
+        <view class="board-title">
+          <text class="board-heading">{{ lobby ? '选择你的座位' : state.gameOver ? '胜负与身份' : '对局座位图' }}</text>
+          <text v-if="lobby || me?.isJudge || me?.seat" class="board-count">{{ lobby ? seated + '/' + state.players.length : me?.isJudge ? '法官' : me?.seat ? '你 · ' + me.seat + ' 号' : '' }}</text>
+        </view>
+        <view v-if="lobby" class="progress"><view class="progress-fill" :style="{ width: seated / state.players.length * 100 + '%' }" /></view>
+        <SeatTable :seats="seatTiles" :night="night" :lobby="lobby" :finished="!!state.gameOver" :sitting-seat="sittingSeat" @choose="tapSeat" />
+        <view v-if="lobby && state.waiting.length" class="waiting">待入座 · {{ state.waiting.map(player => player.name).join('、') }}</view>
+      </view>
+
 
       <view v-if="lobby" class="action-rail">
         <button v-if="me?.isHost || me?.isJudge" class="primary" :disabled="status !== 'online' || !state.canStart.ok" :aria-disabled="unavailable || !state.canStart.ok"
@@ -489,7 +505,7 @@ function tapSeat(target: number) {
 .home-title .heading { font-size: 27px; }
 .home-art, .home-scrim { position: absolute; inset: 0; width: 100%; height: 100%; }
 .home-scrim { background: linear-gradient(90deg, #0b1814f0, #0c1916bf 58%, #0c181b88); }
-.home-title > .quiet, .home-copy { position: relative; }
+.account-entry, .home-copy { position: relative; }
 .room-context { margin-bottom: 2px; }
 .subtle { color: #b5c0b1; font-size: 11px; }
 .account { display: block; margin-top: 5px; }
@@ -511,6 +527,9 @@ function tapSeat(target: number) {
 .primary[disabled], .secondary[disabled] { border-color: #7b826650; background: #26332b; color: #b4b7a1; }
 .quiet { margin: 0; background: transparent; color: #d3b77f; font-size: 12px; padding: 0 7px; white-space: nowrap; }
 .quiet[disabled] { background: transparent; color: #a1a691; }
+.account-entry.secondary { min-height: 44px; line-height: 42px; padding: 0 11px; }
+.account-entry text { margin-left: 3px; color: #d8bd82; }
+.join-code .field { font-weight: 700; font-size: 17px; }
 .auth-switch { margin: 0 auto; min-height: 44px; line-height: 44px; }
 .auth-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; }
 .auth-options .quiet { min-height: 44px; line-height: 44px; }
@@ -535,7 +554,8 @@ function tapSeat(target: number) {
 .identity-name { color: #f0ddb0; font-size: 14px; font-weight: 750; }
 .identity-description { color: #d3d5be; font-size: 11px; line-height: 1.37; }
 .stage-status { box-sizing: border-box; display: flex; align-items: flex-start; gap: 7px; padding: 7px 9px; margin: 7px 0; background: #192b23; border: 1px solid #a68e5345; color: #dce3cb; border-radius: 9px; }
-.stage-status.submitted { border-color: #759c755e; }
+.stage-status.submitted { border-color: #75af8399; background: #1d3428; }
+.stage-status.submitted .stage-tag { color: #c1ebcd; background: #466e5154; }
 .stage-tag { flex: none; padding: 0 5px; border-radius: 4px; background: #c6a66421; color: #f0d494; font-size: 10px; line-height: 17px; }
 .status-content { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .stage-text { font-size: 12px; line-height: 17px; }
@@ -543,7 +563,7 @@ function tapSeat(target: number) {
 .activity-progress { display: flex; align-items: center; gap: 8px; padding-top: 3px; }
 .activity-track { flex: 1; height: 3px; border-radius: 5px; background: #3a493d; overflow: hidden; }
 .confirm-content { display: flex; flex-direction: column; gap: 16px; padding: 7px 0 3px; color: #dedbc4; font-size: 14px; line-height: 1.65; }
-.action-rail { display: flex; flex-direction: column; gap: 6px; }
+.action-rail { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .rail-row { display: flex; gap: 7px; }
 .rail-row button { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .utility-row .secondary { min-height: 35px; line-height: 33px; font-size: 12px; }

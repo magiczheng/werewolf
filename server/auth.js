@@ -15,7 +15,7 @@ export function normalizeEmail(email) {
 
 export function sanitizeName(name) {
   if (typeof name !== 'string') return '';
-  return Array.from(name.trim().replace(/[\x00-\x1f<>]/g, '')).slice(0, 12).join('');
+  return Array.from(name.replace(/[\x00-\x1f<>]/g, '').trim()).slice(0, 12).join('').trimEnd();
 }
 
 export function createAuth(db, opts = {}) {
@@ -47,25 +47,32 @@ export function createAuth(db, opts = {}) {
     return user;
   }
 
+  const profile = user => ({ name: user.name, email: user.email, gameId: user.game_id, wechatLinked: !!user.wechat_openid });
+
   async function issue(connection, user) {
     const token = randomBytes(32).toString('hex');
     const now = Date.now();
     await connection.execute('INSERT INTO sessions (token, user_id, created_at, last_seen) VALUES (?, ?, ?, ?)',
       [token, user.id, now, now]);
-    return { token, name: user.name, email: user.email, gameId: user.game_id };
+    return { token, ...profile(user) };
   }
 
   const validPassword = password => typeof password === 'string' && password.length >= minPw && password.length <= 128;
   const matchHash = (user, hash) => !!user?.pass_hash && timingSafeEqual(Buffer.from(user.pass_hash, 'hex'), hash);
 
-  async function emailAuth(kind, email, password, name, ip) {
+  async function withEmailHash(email, password, ip, work, rateKey) {
     const normalized = normalizeEmail(email);
-    if ((ip && !checkRate('ip:' + ip)) || !checkRate('account:' + normalized)) return RATE_ERROR;
+    if ((ip && !checkRate('ip:' + ip)) || (rateKey && !checkRate(rateKey)) || !checkRate('account:' + normalized)) return RATE_ERROR;
     if (normalized.length > 254 || !EMAIL_RE.test(normalized)) return { error: '邮箱格式不正确' };
     if (!validPassword(password)) return { error: `密码长度需为 ${minPw}~128 位` };
     if (hashing >= maxHashing) return { error: '登录繁忙，请稍后重试' };
     hashing++;
-    try {
+    try { return await work(normalized); }
+    finally { hashing--; }
+  }
+
+  async function emailAuth(kind, email, password, name, ip) {
+    return withEmailHash(email, password, ip, async normalized => {
       const user = await findEmail(normalized);
       if (kind === 'register' && user) return TAKEN_EMAIL;
       const salt = user?.pass_salt || randomBytes(16).toString('hex');
@@ -92,7 +99,53 @@ export function createAuth(db, opts = {}) {
         }
         return issue(connection, { id: insert.insertId, email: normalized, name: cleanName, game_id: gameId });
       });
-    } finally { hashing--; }
+    });
+  }
+
+  async function updateProfile(user, name) {
+    const clean = sanitizeName(name);
+    if (!clean) return { error: '请输入昵称' };
+    await db.execute('UPDATE users SET name = ? WHERE id = ?', [clean, user.id]);
+    return { name: clean, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked };
+  }
+
+  async function linkEmail(user, mode, email, password, ip) {
+    if (!user.wechatLinked || user.email) return { error: '该账号已关联邮箱，或未使用微信登录' };
+    if (mode !== 'existing' && mode !== 'new') return { error: '请选择邮箱绑定方式' };
+    return withEmailHash(email, password, ip, async normalized => {
+      const target = await findEmail(normalized);
+      if (mode === 'new' && target) return TAKEN_EMAIL;
+      const salt = target?.pass_salt || randomBytes(16).toString('hex');
+      const hash = await scryptAsync(password, salt, 64);
+      if (mode === 'existing' && !matchHash(target, hash)) return BAD_LOGIN;
+      return transaction(db, async connection => {
+        const ids = target ? [user.id, target.id].sort((a, b) => a - b) : [user.id];
+        const [locked] = await connection.execute(
+          `SELECT * FROM users WHERE id IN (${ids.map(() => '?').join(',')}) ORDER BY id FOR UPDATE`, ids);
+        const source = locked.find(row => row.id === user.id);
+        if (!source?.wechat_openid || source.email) return { error: '该账号状态已变化，请重新登录' };
+        if (mode === 'new') {
+          try {
+            await connection.execute('UPDATE users SET email = ?, pass_salt = ?, pass_hash = ? WHERE id = ?',
+              [normalized, salt, hash.toString('hex'), source.id]);
+          } catch (error) {
+            if (error.code === 'ER_DUP_ENTRY') return TAKEN_EMAIL;
+            throw error;
+          }
+          return profile({ ...source, email: normalized });
+        }
+        const current = locked.find(row => row.id === target.id);
+        if (!current || current.pass_hash !== target.pass_hash || current.email !== normalized) return BAD_LOGIN;
+        if (current.wechat_openid) return { error: '该邮箱账号已绑定微信' };
+
+        // Adopt the existing email account and revoke sessions of the previous WeChat-only account.
+        await connection.execute('UPDATE users SET wechat_app_id = NULL, wechat_openid = NULL WHERE id = ?', [source.id]);
+        await connection.execute('UPDATE users SET wechat_app_id = ?, wechat_openid = ? WHERE id = ?',
+          [source.wechat_app_id, source.wechat_openid, current.id]);
+        await connection.execute('DELETE FROM sessions WHERE user_id = ?', [source.id]);
+        return issue(connection, { ...current, wechat_openid: source.wechat_openid });
+      });
+    }, 'link:' + user.id);
   }
 
   async function loginWeChat(code, ip) {
@@ -112,7 +165,7 @@ export function createAuth(db, opts = {}) {
            VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
           [opts.wechatAppId, identity.openId, '玩家' + gameId.slice(0, 6).toUpperCase(), gameId, Date.now()]);
         const [[user]] = await connection.execute(
-          'SELECT id, email, name, game_id FROM users WHERE wechat_app_id = ? AND wechat_openid = ?',
+          'SELECT id, email, name, game_id, wechat_openid FROM users WHERE wechat_app_id = ? AND wechat_openid = ?',
           [opts.wechatAppId, identity.openId]);
         return issue(connection, user);
       });
@@ -123,7 +176,7 @@ export function createAuth(db, opts = {}) {
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return null;
     const now = Date.now();
     const [[user]] = await db.execute(
-      `SELECT users.id, email, name, game_id AS gameId, last_seen FROM sessions
+      `SELECT users.id, email, name, game_id AS gameId, wechat_openid IS NOT NULL AS wechatLinked, last_seen FROM sessions
        JOIN users ON users.id = sessions.user_id WHERE token = ? AND last_seen >= ?`, [token, now - ttlMs]);
     if (now - lastPrune > 60000) {
       lastPrune = now;
@@ -142,6 +195,8 @@ export function createAuth(db, opts = {}) {
     login: (email, password, ip) => emailAuth('login', email, password, '', ip),
     loginWeChat,
     authenticateToken,
+    updateProfile,
+    linkEmail,
     async logout(token) {
       if (token) await db.execute('DELETE FROM sessions WHERE token = ?', [token]);
     },

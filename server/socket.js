@@ -331,6 +331,26 @@ export async function initSocket(server, opts) {
             return;
           }
 
+          if (event === 'getProfile' || event === 'updateProfile' || event === 'linkEmail') {
+            let result = { name: user.name, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked };
+            if (event === 'updateProfile') result = await auth.updateProfile(user, payload.name);
+            if (event === 'linkEmail') {
+              if (payload.mode === 'existing' && (roomOf(socket) || [...rooms.values()].some(room => !room.gameOver && room.players.has(user.gameId)))) {
+                return fail(cb, '请退出房间，或等当前对局结束后再绑定已有邮箱');
+              }
+              const ip = clientIP(socket, opts.trustedProxies || TRUSTED_PROXIES);
+              result = await auth.linkEmail(user, payload.mode, payload.email, payload.password, ip);
+              if (result.token) {
+                // Binding takes place outside active rooms, so only the session switches.
+                socket.data.token = result.token;
+                socket.data.user = null;
+              }
+            }
+            if (result.error) return fail(cb, result.error);
+            if (cb) cb({ ok: true, ...result });
+            return;
+          }
+
           const room = roomOf(socket);
           const context = payload._context;
           const contextual = !['createRoom', 'joinRoom', 'sync', 'actionReceipt'].includes(event);
@@ -367,6 +387,9 @@ export async function initSocket(server, opts) {
     });
     for (const event of AUTH_EVENTS) on(event);
     on('logout');
+    on('getProfile');
+    on('updateProfile');
+    on('linkEmail');
     for (const [event, handler] of Object.entries(commands)) on(event, handler);
     socket.on('disconnect', () => {
       connections.delete(socket);

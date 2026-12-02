@@ -1,0 +1,178 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import type { Session } from '../protocol';
+
+type LinkMode = 'existing' | 'new';
+const props = defineProps<{
+  account: Session;
+  busy: boolean;
+  disabled: boolean;
+  error: string;
+  feedback: string;
+  update: (name: string) => Promise<boolean>;
+  link: (mode: LinkMode, email: string, password: string) => Promise<boolean>;
+}>();
+const emit = defineEmits<{ close: []; logout: []; clearNotice: [] }>();
+const nickname = ref(props.account.name);
+const mode = ref<LinkMode | null>(null);
+const email = ref('');
+const password = ref('');
+const confirmPassword = ref('');
+const localError = ref('');
+const action = ref<'name' | 'email' | ''>('');
+const changed = computed(() => nickname.value.trim() !== props.account.name);
+const mark = computed(() => /^玩家[A-F0-9]{6}$/.test(props.account.name) ? '☾' : Array.from(props.account.name)[0] || '☾');
+watch(() => props.account.name, value => { nickname.value = value; });
+
+function inputValue(event: Event) {
+  return (event as CustomEvent<{ value: string }>).detail?.value ?? (event.target as HTMLInputElement | null)?.value ?? '';
+}
+function setEmail(event: Event) { email.value = inputValue(event); }
+function setPassword(event: Event) { password.value = inputValue(event); }
+function setConfirmation(event: Event) { confirmPassword.value = inputValue(event); }
+function confirmExisting(event: Event) {
+  setPassword(event);
+  if (mode.value === 'existing') void submitEmail();
+}
+function confirmNew(event: Event) {
+  setConfirmation(event);
+  void submitEmail();
+}
+function choose(value: LinkMode | null) {
+  mode.value = value;
+  password.value = '';
+  confirmPassword.value = '';
+  localError.value = '';
+  emit('clearNotice');
+}
+async function saveName() {
+  if (props.disabled || !changed.value || !nickname.value.trim()) return;
+  localError.value = '';
+  action.value = 'name';
+  try { await props.update(nickname.value.trim()); }
+  finally { action.value = ''; }
+}
+async function submitEmail() {
+  if (!mode.value || props.disabled) return;
+  emit('clearNotice');
+  localError.value = '';
+  if (!email.value.trim() || !password.value) { localError.value = '请填写邮箱和密码'; return; }
+  if (mode.value === 'new' && password.value !== confirmPassword.value) {
+    localError.value = '两次密码不一致';
+    return;
+  }
+  action.value = 'email';
+  try {
+    if (await props.link(mode.value, email.value.trim(), password.value)) {
+      mode.value = null;
+      email.value = '';
+      password.value = '';
+      confirmPassword.value = '';
+    }
+  } finally { action.value = ''; }
+}
+</script>
+
+<template>
+  <view class="account-screen">
+    <view class="account-titlebar">
+      <text class="account-title">账号设置</text>
+      <button class="outline back" :disabled="busy" @tap="emit('close')">返回</button>
+    </view>
+    <view class="account-hero" :class="{ compact: mode }">
+      <view class="account-mark" aria-hidden="true">{{ mark }}</view>
+      <view class="account-person">
+        <text class="player-name">{{ account.name }}</text>
+        <text class="meta">{{ account.wechatLinked ? '微信账号' : '邮箱账号' }}</text>
+      </view>
+    </view>
+
+    <view v-if="localError || error || feedback" class="account-notice" :class="{ warning: localError || error }" aria-live="polite">
+      {{ localError || error || feedback }}
+    </view>
+
+    <view v-if="!mode" class="account-card">
+      <view class="section-row"><text class="section-title">游戏昵称</text><text class="meta">最多 12 个字</text></view>
+      <view class="name-form">
+        <input v-model="nickname" class="account-input" aria-label="游戏昵称" maxlength="12" :disabled="busy"
+          confirm-type="done" @confirm="saveName" />
+        <button class="gold save-name" :disabled="disabled || !changed || !nickname.trim()" @tap="saveName">
+          {{ action === 'name' ? '保存中…' : '保存' }}
+        </button>
+      </view>
+      <text class="meta">创建或加入新房间时默认使用这个昵称。</text>
+    </view>
+
+    <view class="account-card">
+      <text class="section-title">{{ mode ? mode === 'existing' ? '绑定已有邮箱' : '新建邮箱登录' : '邮箱登录' }}</text>
+      <view v-if="account.email" class="linked-email">
+        <text class="email-value">{{ account.email }}</text><text class="linked-tag">已开通</text>
+      </view>
+      <template v-else-if="!mode">
+        <text class="meta">绑定后也可以用邮箱登录网页端。</text>
+        <view class="link-choices">
+          <button class="outline" :disabled="disabled" @tap="choose('existing')">绑定已有邮箱</button>
+          <button class="outline" :disabled="disabled" @tap="choose('new')">新建邮箱登录</button>
+        </view>
+      </template>
+      <template v-else>
+        <text class="meta">{{ mode === 'existing' ? '绑定后沿用已有邮箱账号的昵称和游戏身份。' : '为当前微信账号添加邮箱和密码，保留昵称和游戏身份。' }}</text>
+        <view class="account-fields">
+          <view class="account-field">
+            <text>邮箱</text>
+            <input :value="email" @input="setEmail" @blur="setEmail" class="account-input" aria-label="邮箱" type="text" placeholder="you@example.com" maxlength="254" :disabled="busy" />
+          </view>
+          <view class="account-field">
+            <text>{{ mode === 'existing' ? '原账号密码' : '设置密码' }}</text>
+            <input :value="password" @input="setPassword" @blur="setPassword" class="account-input" :aria-label="mode === 'existing' ? '原账号密码' : '设置密码'" password
+              placeholder="至少 6 位" maxlength="128" :disabled="busy" :confirm-type="mode === 'existing' ? 'done' : 'next'"
+              @confirm="confirmExisting" />
+          </view>
+          <view v-if="mode === 'new'" class="account-field">
+            <text>确认密码</text>
+            <input :value="confirmPassword" @input="setConfirmation" @blur="setConfirmation" class="account-input" aria-label="确认密码" password
+              placeholder="再输入一次密码" maxlength="128" :disabled="busy" confirm-type="done" @confirm="confirmNew" />
+          </view>
+        </view>
+        <view class="link-choices">
+          <button class="outline" :disabled="busy" @tap="choose(null)">取消</button>
+          <button class="gold" :disabled="disabled" @tap="submitEmail">{{ action === 'email' ? '正在提交…' : mode === 'existing' ? '验证并绑定' : '开通邮箱登录' }}</button>
+        </view>
+      </template>
+    </view>
+
+    <button v-if="!mode" class="sign-out" :disabled="disabled" @tap="emit('logout')">退出登录</button>
+  </view>
+</template>
+
+<style scoped>
+.account-screen { display: grid; gap: 12px; padding-top: 12px; }
+.account-titlebar, .section-row, .linked-email { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.account-title { color: #f2dfb2; font-size: 26px; font-weight: 750; letter-spacing: .03em; }
+.account-hero { display: flex; align-items: center; gap: 13px; padding: 15px 16px; border-radius: 16px; border: 1px solid #b4995e75; background: linear-gradient(115deg, #2c3d29, #15281f 80%); }
+.account-mark { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 1px solid #e2c27b; border-radius: 50%; color: #211b10; background: #e5c883; font-size: 19px; font-weight: 750; }
+.account-hero.compact { padding-block: 9px; }
+.account-hero.compact .account-mark { width: 36px; height: 36px; font-size: 16px; }
+.account-person, .account-card, .account-field, .account-fields { min-width: 0; display: grid; gap: 9px; }
+.account-person { gap: 2px; }
+.player-name { color: #f6e6bf; font-size: 16px; font-weight: 720; overflow-wrap: anywhere; }
+.meta { color: #bac7b4; font-size: 12px; line-height: 1.5; }
+.account-card { padding: 13px; border-radius: 14px; border: 1px solid #a98b535c; background: #17281f; }
+.section-title { color: #f0deb5; font-size: 15px; font-weight: 680; }
+.name-form, .link-choices { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.link-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.account-input { min-width: 0; height: 44px; padding: 0 11px; border: 1px solid #687764; background: #101d18; color: #f7e8c7; border-radius: 9px; font-size: 15px; }
+.account-field { color: #dbd8bf; font-size: 12px; gap: 5px; }
+.gold, .outline, .sign-out { margin: 0; min-height: 44px; line-height: 42px; border: 1px solid #a68e5b84; border-radius: 9px; font-size: 13px; font-weight: 650; padding: 0 10px; }
+.gold { color: #261e11; background: linear-gradient(#eed298, #d9b979); border-color: #e7c482; }
+.outline { color: #edd9ad; background: #23352a; }
+.back { min-width: 64px; }
+.save-name { min-width: 68px; }
+.sign-out { justify-self: center; padding-inline: 18px; background: transparent; color: #debdab; border-color: #92746772; }
+button[disabled] { background: #29362c; color: #b1b6a2; border-color: #7a80645c; }
+.linked-email { align-items: baseline; font-size: 14px; }
+.email-value { overflow-wrap: anywhere; color: #e9dab6; }
+.linked-tag { color: #bedec8; font-size: 12px; white-space: nowrap; }
+.account-notice { padding: 9px 11px; border-radius: 9px; background: #203a2c; color: #d2e9d4; font-size: 13px; }
+.account-notice.warning { color: #ffe3bd; background: #382d1f; }
+</style>

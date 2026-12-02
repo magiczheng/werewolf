@@ -700,9 +700,7 @@ export function renderGame(root) {
   if (identityCard) grid.hidden = true;
   const board = el('section', { class: 'card glass game-board' + (identityCard ? ' revealing' : '') + (s.gameOver ? ' finished' : ''), 'aria-label': '对局座位图' }, [
     !result ? compactStatus(s, selection, informationNodes, !!selection?.targets.length || quickButtons.some(btn => !btn.disabled)) : null,
-    identityCard, grid,
-    el('div', { class: 'board-sidebar' }, [
-      !result ? el('div', { class: 'round-progress', role: 'status', 'aria-live': 'polite' }, [
+    !result ? el('div', { class: 'round-progress', role: 'status', 'aria-live': 'polite' }, [
       el('div', { class: 'round-meter' }, [
         el('strong', {}, progress),
         activity.total ? el('span', { class: 'round-track', 'aria-hidden': 'true' },
@@ -713,7 +711,9 @@ export function renderGame(root) {
         click: event => toggleSheet(root, 'progress', event.currentTarget),
       }, [el('span', { class: 'pending-seats' }, `等待：${pendingPreview}`), el('span', { class: 'pending-chevron', 'aria-hidden': 'true' }, '›')])
         : wait !== progress ? el('span', { class: 'pending-seats' }, wait) : null,
-      ]) : null,
+    ]) : null,
+    identityCard, grid,
+    el('div', { class: 'board-sidebar' }, [
       (quickButtons.length || selection?.danger || result) ? el('div', { class: 'action-dock' }, [
         selection?.danger ? el('button', { class: 'link-btn', type: 'button', click: () => { boardMode = ''; renderGame(root); } }, '取消特殊操作选择') : null,
         !selection?.danger && quickButtons.length ? el('div', { class: 'board-action-controls' }, quickButtons) : null,

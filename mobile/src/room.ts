@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue';
 import { CommandError, openGameSocket } from './realtime';
-import type { ActionContext, RoomSettings, RoomState, Session } from './protocol';
+import type { AccountProfile, ActionContext, RoomSettings, RoomState, Session } from './protocol';
 
 const origin = (import.meta.env.VITE_WW_SERVER || (import.meta.env.DEV ? 'http://127.0.0.1:3000' : '')).replace(/\/$/, '');
 const socketUrl = /^https?:\/\/[^/?#\s]+$/.test(origin) ? origin.replace(/^http/, 'ws') + '/realtime/v1' : '';
@@ -69,6 +69,15 @@ export function useRoom() {
       if (socket !== connection) return;
       error.value = '';
       if (session.value && !authenticated) expire();
+      if (authenticated && session.value) {
+        try {
+          const profile = await connection.command<AccountProfile>('getProfile');
+          if (socket !== connection || !session.value) return;
+          saveSession({ ...profile, token: session.value.token });
+        } catch (err) {
+          if (!(err instanceof CommandError)) throw err; // Older backends still support gameplay.
+        }
+      }
       if (lastRoom && authenticated) {
         try { await connection.command('joinRoom', { code: lastRoom }); }
         catch (err) {
@@ -126,7 +135,7 @@ export function useRoom() {
   }
 
   function saveSession(result: Session) {
-    session.value = { token: result.token, email: result.email, name: result.name, gameId: result.gameId };
+    session.value = { token: result.token, email: result.email, name: result.name, gameId: result.gameId, wechatLinked: result.wechatLinked };
     save();
   }
 
@@ -146,6 +155,23 @@ export function useRoom() {
       saveSession(await connection.command<Session>('loginWeChat', { code }));
     });
     // #endif
+  }
+  function updateProfile(name: string) {
+    return run(async connection => {
+      const profile = await connection.command<AccountProfile>('updateProfile', { name });
+      if (session.value) saveSession({ ...profile, token: session.value.token });
+      feedback.value = '昵称已保存';
+    });
+  }
+  function linkEmail(mode: 'existing' | 'new', email: string, password: string) {
+    return run(async connection => {
+      const profile = await connection.command<AccountProfile & { token?: string }>('linkEmail', { mode, email, password });
+      if (!session.value) return;
+      const token = profile.token || session.value.token;
+      if (profile.gameId !== session.value.gameId) clearRoom();
+      saveSession({ ...profile, token });
+      feedback.value = mode === 'existing' ? '已绑定原邮箱账号' : '已开通邮箱登录';
+    });
   }
   function enter(code: string, name?: string) {
     return run(async connection => {
@@ -201,5 +227,5 @@ export function useRoom() {
       error.value = '';
     });
   }
-  return { session, state, status, feedback, error, busy, resume, pause, authenticate, authenticateWeChat, enter, createRoom, action, logout };
+  return { session, state, status, feedback, error, busy, resume, pause, authenticate, authenticateWeChat, updateProfile, linkEmail, enter, createRoom, action, logout };
 }

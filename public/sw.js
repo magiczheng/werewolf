@@ -1,6 +1,6 @@
 // Scripts and styles are network-first so a release cannot silently keep old UI code.
 // APIs and Socket.IO are never cached. Offline mode only restores the shell.
-const CACHE = 'werewolf-hardening-v4';
+const CACHE = 'werewolf-hardening-v5';
 const SHELL = ['/', '/css/style.css', '/css/base.css', '/css/theme.css', '/css/roles.css', '/css/rooms.css', '/css/experience.css',
   '/css/tokens.css', '/css/clubhouse.css', '/images/club-night.jpg', '/images/club-dawn.jpg', '/manifest.json'];
 self.addEventListener('install', event => {
