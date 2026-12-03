@@ -39,7 +39,7 @@ test('注册：邮箱格式与密码长度校验', async t => {
   // 未提供昵称时用邮箱前缀兜底
   const res = await auth.register('bob@x.com', 'secret1', '', 'ip');
   assert.ok(!res.error);
-  assert.equal(res.name, 'bob');
+  assert.match(res.name, /^玩家[A-F0-9]{6}$/);
 });
 
 test('登录：正确密码成功，错误密码/未注册被拒', async t => {

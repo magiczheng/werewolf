@@ -24,6 +24,7 @@ function restoreAnnouncementNames(room) {
 export function serializeRoom(room) {
   const data = Object.fromEntries(FIELDS.map(k => [k, room[k]]));
   data.players = [...room.players.values()];
+  if (room.departedPlayers.size) data.departedPlayers = [...room.departedPlayers];
   data.receipts = [...room.receipts];
   data.sheriffState = room.sheriffState && { ...room.sheriffState,
     onPodium: [...room.sheriffState.onPodium], withdrawn: [...room.sheriffState.withdrawn], votes: [...room.sheriffState.votes] };
@@ -42,6 +43,7 @@ export function restoreRoom(json, onChange, { disconnected = true } = {}) {
   room.settings = settings;
   if (disconnected && d.players.some(p => p.connected)) room.lastActive = Date.now();
   room.players = new Map(d.players.map(p => [p.playerId, { ...p, ...(disconnected ? { connected: false, disconnectedAt: p.disconnectedAt || Date.now() } : {}) }]));
+  room.departedPlayers = new Map(d.departedPlayers || []);
   room.seatMap = new Array(settings.playerCount + 1).fill(null);
   for (const p of room.players.values()) {
     if (p.seat != null) {

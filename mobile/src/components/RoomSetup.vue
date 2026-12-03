@@ -6,7 +6,7 @@ import {
 import { ROLE_LIMITS, summarizeBoard } from '../../../public/js/gameRules.js';
 import type { RoomSettings } from '../protocol';
 
-const props = defineProps<{ accountName: string; disabled: boolean; busy: boolean }>();
+const props = defineProps<{ accountName: string; disabled: boolean; busy: boolean; guest?: boolean }>();
 const emit = defineEmits<{ create: [name: string, settings: RoomSettings] }>();
 const boards: Record<number, Record<string, number>> = DEFAULT_BOARDS;
 const nickname = ref(props.accountName);
@@ -56,7 +56,7 @@ function applySettings() {
 
 function submit() {
   const name = nickname.value.trim();
-  if (!name || !board.value.valid || props.disabled) return;
+  if ((!name && !props.guest) || !board.value.valid || props.disabled) return;
   emit('create', name, { ...settings.value, roles: { ...settings.value.roles }, rules: { ...settings.value.rules } });
 }
 </script>
@@ -66,7 +66,7 @@ function submit() {
     <view class="setup-card">
       <view class="setup-field">
         <text class="setup-label">本局昵称</text>
-        <input v-model="nickname" class="setup-input" placeholder="你的昵称" maxlength="12" :disabled="busy" />
+        <input v-model="nickname" class="setup-input" aria-label="本局昵称" :placeholder="guest ? '选填 · 登录后可使用账号昵称' : '你的昵称'" maxlength="12" :disabled="busy || !!draft" confirm-type="go" @confirm="submit" />
       </view>
       <view class="setup-line">
         <view class="setup-field">
@@ -78,8 +78,8 @@ function submit() {
         <view class="setup-field">
           <text class="setup-label">主持方式</text>
           <view class="setup-segments">
-            <button class="segment-btn" :class="{ selected: !settings.judgeMode }" :disabled="busy" @tap="settings.judgeMode = false">自动</button>
-            <button class="segment-btn" :class="{ selected: settings.judgeMode }" :disabled="busy" @tap="settings.judgeMode = true">法官</button>
+            <button class="segment-btn" :class="{ selected: !settings.judgeMode }" :aria-pressed="!settings.judgeMode" :disabled="busy" @tap="settings.judgeMode = false">自动</button>
+            <button class="segment-btn" :class="{ selected: settings.judgeMode }" :aria-pressed="settings.judgeMode" :disabled="busy" @tap="settings.judgeMode = true">法官</button>
           </view>
         </view>
       </view>
@@ -88,14 +88,14 @@ function submit() {
         <text class="setup-count">{{ board.wolves }} 狼 · {{ board.gods }} 神 · {{ board.villagers }} 民</text>
         <text class="setup-chevron">›</text>
       </button>
-      <button class="setup-primary" :class="{ 'is-disabled': disabled || !nickname.trim() || !board.valid }" :disabled="disabled || !nickname.trim() || !board.valid" @tap="submit">
-        {{ busy ? '正在创建…' : '创建房间' }}
+      <button class="setup-primary" :class="{ 'is-disabled': disabled || (!guest && !nickname.trim()) || !board.valid }" :disabled="disabled || (!guest && !nickname.trim()) || !board.valid" @tap="submit">
+        {{ guest ? '登录后创建' : busy ? '正在创建…' : '创建房间' }}
       </button>
     </view>
 
     <view v-if="draft" class="setup-overlay">
-      <view class="setup-mask" @tap="draft = null" />
-      <view class="setup-sheet" role="dialog" aria-label="角色与规则">
+      <view class="setup-mask" @tap="draft = null" @touchmove.stop.prevent />
+      <view class="setup-sheet" role="dialog" aria-modal="true" aria-label="角色与规则">
         <view class="setup-header">
           <text class="setup-title">角色与规则</text>
           <button class="setup-back" @tap="draft = null">取消</button>
@@ -120,7 +120,9 @@ function submit() {
             <switch :checked="Boolean(draft.rules[key])" color="#9e884f" @change="toggleRule(key)" />
           </view>
         </scroll-view>
-        <text v-if="!draftBoard.valid" class="setup-invalid">已配置 {{ draftBoard.total }} / {{ settings.playerCount }} 人。至少一名狼人且少于好人。</text>
+        <text v-if="tab === 'roles' || !draftBoard.valid" class="setup-total" :class="{ invalid: !draftBoard.valid }" aria-live="polite">
+          已配置 {{ draftBoard.total }} / {{ settings.playerCount }} 人{{ draftBoard.valid ? '' : ' · 至少 1 名狼人，且狼人少于好人' }}
+        </text>
         <button class="setup-primary" :class="{ 'is-disabled': !draftBoard.valid }" :disabled="!draftBoard.valid" @tap="applySettings">完成</button>
       </view>
     </view>
@@ -131,7 +133,7 @@ function submit() {
 .setup, .setup-card { display: flex; flex-direction: column; gap: 12px; }
 .setup-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .setup-title { font-size: 23px; font-weight: 700; }
-.setup-back { width: auto; margin: 0; padding: 0 10px; color: #dfc483; background: transparent; font-size: 14px; }
+.setup-back { width: auto; margin: 0; min-height: 44px; line-height: 42px; padding: 0 10px; color: #dfc483; background: transparent; font-size: 14px; }
 .setup-card { padding: 14px; border: 1px solid #a98b534f; border-radius: 14px; background: #172820; }
 .setup-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .setup-label { color: #c5cabb; font-size: 12px; }
@@ -151,13 +153,14 @@ function submit() {
 .setup-overlay { z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
 .setup-mask { background: #060d0bd1; }
 .setup-sheet { position: relative; display: flex; flex-direction: column; gap: 9px; box-sizing: border-box; width: 100%; max-width: 530px; padding: 14px 16px calc(12px + env(safe-area-inset-bottom)); border: 1px solid #536658; border-bottom: 0; border-radius: 20px 20px 0 0; background: #182a22; }
-.setup-sheet-body { height: 45vh; max-height: 380px; }
+.setup-sheet-body { height: 43vh; height: 43dvh; max-height: 380px; }
 .setup-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 44px; padding: 4px 0; border-bottom: 1px solid #3b4c40; font-size: 14px; }
 .setup-role { display: flex; align-items: center; gap: 9px; }
 .setup-role-art { width: 34px; height: 34px; border-radius: 7px; }
 .setup-stepper { display: flex; gap: 8px; align-items: center; text-align: center; }
 .stepper-value { min-width: 18px; }
-.stepper-btn { margin: 0; min-width: 42px; line-height: 40px; padding: 0 10px; border: 1px solid #536658; background: #243a30; color: #f3dc9c; font-size: 16px; }
+.stepper-btn { margin: 0; min-width: 44px; line-height: 42px; padding: 0 10px; border: 1px solid #536658; background: #243a30; color: #f3dc9c; font-size: 16px; }
 .stepper-btn.is-disabled { color: #88968a; background: #19291f; }
-.setup-invalid { font-size: 12px; color: #ffd09e; }
+.setup-total { font-size: 12px; color: #c3d2bb; }
+.setup-total.invalid { color: #ffd09e; }
 </style>

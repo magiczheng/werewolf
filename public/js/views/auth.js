@@ -23,7 +23,7 @@ export function renderAuth(root, onDone) {
     autocomplete: mode === 'register' ? 'new-password' : 'current-password', id: 'auth-password', required: true,
   });
   const nameInput = el('input', {
-    class: 'input', type: 'text', placeholder: '不填则用邮箱前缀', maxlength: 12, draftKey: 'auth-name', id: 'auth-name',
+    class: 'input', type: 'text', placeholder: '留空将自动生成昵称', maxlength: 12, draftKey: 'auth-name', id: 'auth-name',
   });
 
   let busy = false;

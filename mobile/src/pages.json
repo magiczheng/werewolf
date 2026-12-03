@@ -2,7 +2,11 @@
   "pages": [
     {
       "path": "pages/room/index",
-      "style": { "navigationBarTitleText": "狼人杀" }
+      "style": { "navigationBarTitleText": "月夜俱乐部" }
+    },
+    {
+      "path": "pages/legal/index",
+      "style": { "navigationBarTitleText": "协议与隐私" }
     }
   ],
   "globalStyle": {

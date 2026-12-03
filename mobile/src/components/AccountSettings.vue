@@ -12,12 +12,13 @@ const props = defineProps<{
   update: (name: string) => Promise<boolean>;
   link: (mode: LinkMode, email: string, password: string) => Promise<boolean>;
 }>();
-const emit = defineEmits<{ close: []; logout: []; clearNotice: [] }>();
+const emit = defineEmits<{ close: []; logout: []; clearNotice: []; delete: []; policy: [kind: 'privacy' | 'terms'] }>();
 const nickname = ref(props.account.name);
 const mode = ref<LinkMode | null>(null);
 const email = ref('');
 const password = ref('');
 const confirmPassword = ref('');
+const emailConsent = ref(false);
 const localError = ref('');
 const action = ref<'name' | 'email' | ''>('');
 const changed = computed(() => nickname.value.trim() !== props.account.name);
@@ -42,6 +43,7 @@ function choose(value: LinkMode | null) {
   mode.value = value;
   password.value = '';
   confirmPassword.value = '';
+  emailConsent.value = false;
   localError.value = '';
   emit('clearNotice');
 }
@@ -57,6 +59,7 @@ async function submitEmail() {
   emit('clearNotice');
   localError.value = '';
   if (!email.value.trim() || !password.value) { localError.value = '请填写邮箱和密码'; return; }
+  if (!emailConsent.value) { localError.value = '请确认同意将邮箱用于登录与账号绑定'; return; }
   if (mode.value === 'new' && password.value !== confirmPassword.value) {
     localError.value = '两次密码不一致';
     return;
@@ -134,6 +137,9 @@ async function submitEmail() {
               placeholder="再输入一次密码" maxlength="128" :disabled="busy" confirm-type="done" @confirm="confirmNew" />
           </view>
         </view>
+        <checkbox-group @change="emailConsent = $event.detail.value.includes('accepted')">
+          <label class="email-consent"><checkbox value="accepted" :checked="emailConsent" color="#96723d" />同意将邮箱用于账号验证与登录</label>
+        </checkbox-group>
         <view class="link-choices">
           <button class="outline" :disabled="busy" @tap="choose(null)">取消</button>
           <button class="gold" :disabled="disabled" @tap="submitEmail">{{ action === 'email' ? '正在提交…' : mode === 'existing' ? '验证并绑定' : '开通邮箱登录' }}</button>
@@ -142,10 +148,20 @@ async function submitEmail() {
     </view>
 
     <button v-if="!mode" class="sign-out" :disabled="disabled" @tap="emit('logout')">退出登录</button>
+    <view v-if="!mode" class="account-card">
+      <text class="section-title">协议与账号</text>
+      <view class="link-choices">
+        <button class="outline" @tap="emit('policy', 'terms')">用户服务协议</button>
+        <button class="outline" @tap="emit('policy', 'privacy')">隐私政策</button>
+      </view>
+      <button class="outline delete-account" :disabled="disabled" @tap="emit('delete')">注销账号</button>
+    </view>
   </view>
 </template>
 
 <style scoped>
+.email-consent { display: flex; align-items: center; gap: 6px; min-height: 44px; color: #c4d2c1; font-size: 13px; }
+.delete-account { color: #ffc3b1; }
 .account-screen { display: grid; gap: 12px; padding-top: 12px; }
 .account-titlebar, .section-row, .linked-email { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .account-title { color: #f2dfb2; font-size: 26px; font-weight: 750; letter-spacing: .03em; }

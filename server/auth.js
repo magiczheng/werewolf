@@ -2,6 +2,8 @@ import { promisify } from 'node:util';
 import { scrypt, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { MIN_PASSWORD_LENGTH, AUTH_RATE_LIMIT, SESSION_TTL_MS } from './config.js';
 import { transaction } from './db.js';
+import { nicknameAllowed, NICKNAME_REJECTED, sanitizeName } from './nickname.js';
+export { sanitizeName } from './nickname.js';
 
 const scryptAsync = promisify(scrypt);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -17,11 +19,6 @@ const RATE_ERROR = { error: '操作过于频繁，请稍后再试' };
 
 export function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
-}
-
-export function sanitizeName(name) {
-  if (typeof name !== 'string') return '';
-  return Array.from(name.replace(/[\x00-\x1f<>]/g, '').trim()).slice(0, 12).join('').trimEnd();
 }
 
 export function createAuth(db, opts = {}) {
@@ -92,19 +89,21 @@ export function createAuth(db, opts = {}) {
           return issue(connection, current);
         });
       }
-      const cleanName = sanitizeName(name) || sanitizeName(normalized.split('@')[0]) || '玩家';
+      const cleanName = sanitizeName(name);
+      if (cleanName && !nicknameAllowed(cleanName)) return { error: NICKNAME_REJECTED };
       const gameId = randomUUID();
+      const defaultName = '玩家' + gameId.slice(0, 6).toUpperCase();
       return await transaction(db, async connection => {
         let insert;
         try {
           [insert] = await connection.execute(
             'INSERT INTO users (email, name, pass_salt, pass_hash, game_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-            [normalized, cleanName, salt, hash.toString('hex'), gameId, Date.now()]);
+            [normalized, cleanName || defaultName, salt, hash.toString('hex'), gameId, Date.now()]);
         } catch (error) {
           if (error.code === 'ER_DUP_ENTRY') return TAKEN_EMAIL;
           throw error;
         }
-        return issue(connection, { id: insert.insertId, email: normalized, name: cleanName, game_id: gameId });
+        return issue(connection, { id: insert.insertId, email: normalized, name: cleanName || defaultName, game_id: gameId });
       });
     });
   }
@@ -112,6 +111,7 @@ export function createAuth(db, opts = {}) {
   async function updateProfile(user, name) {
     const clean = sanitizeName(name);
     if (!clean) return { error: '请输入昵称' };
+    if (!nicknameAllowed(clean)) return { error: NICKNAME_REJECTED };
     await db.execute('UPDATE users SET name = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM user_suspensions WHERE user_id = ?)', [clean, user.id, user.id]);
     return { name: clean, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked };
   }

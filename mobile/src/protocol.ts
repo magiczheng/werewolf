@@ -42,7 +42,7 @@ export interface VoteRound {
   ballots: { seat: number; target: number; weight: number }[];
 }
 
-export interface Announcement { id?: number; seq?: number; day?: number; text: string }
+export interface Announcement { id?: number; seq?: number; day?: number; t?: number; text: string }
 
 export interface RoomState {
   roomCode: string;

@@ -7,19 +7,20 @@ defineProps<{
   lobby: boolean;
   finished: boolean;
   sittingSeat: number | null;
+  locked: boolean;
 }>();
 defineEmits<{ choose: [seat: number] }>();
 </script>
 
 <template>
-  <view class="felt" :class="{ night, lobby, dense: seats.length > 9 }">
+  <view class="felt" :class="{ night, lobby, dense: seats.length > 9, 'four-rows': seats.length > 12 }">
     <view class="seat-grid">
       <button v-for="seat in seats" :key="seat.player.seat" class="seat"
         :class="[seat.activity, { own: seat.own, empty: !seat.player.name, out: seat.player.name && !seat.player.alive && !finished, selected: seat.selected, tappable: seat.enabled, placing: sittingSeat === seat.player.seat && seat.enabled }]"
-        :aria-disabled="!seat.enabled"
+        :aria-disabled="locked || !seat.enabled"
         :aria-busy="sittingSeat === seat.player.seat && seat.enabled"
         :aria-label="seat.player.seat + '号 ' + (seat.player.name || '空位') + ' ' + seat.status"
-        hover-class="none" @tap="$emit('choose', seat.player.seat)">
+        hover-class="none" @tap="!locked && seat.enabled && $emit('choose', seat.player.seat)">
         <view class="token">
           <image v-if="finished && seat.player.role" class="result-art" :src="'/static/roles/' + seat.player.role + '.jpg'" mode="aspectFill" />
           <text class="number">{{ seat.player.seat }}</text>
@@ -42,8 +43,10 @@ defineEmits<{ choose: [seat: number] }>();
 .seat { display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; min-width: 0; width: 100%; min-height: 74px; line-height: 1.2; margin: 0; padding: 5px 2px 4px; border: 1px solid transparent; border-radius: 12px; background: transparent; color: #f5e8c8; gap: 3px; }
 .seat.tappable { border-color: #dbbc7538; background: #10221d55; }
 .seat.own { border-color: #dfbf7d75; background: #ba985421; }
-.seat.selected { border-color: #e2bf74; background: #38462c; }
-.seat.speaking { border-color: #e2bf74; background: #38462c; }
+.seat.selected, .seat.speaking { border-color: #e2bf74; background: #38462c; }
+.speaking .token { box-shadow: 0 0 0 2px #e2bf7452; }
+.done .marker { color: #caefd5; border-color: #73aa88; }
+.empty .marker { color: #f2d791; }
 .seat.out { opacity: .65; }
 .token { position: relative; width: 34px; height: 34px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; color: #f0dfb5; border: 1px solid #d7b76e80; background: radial-gradient(circle at 50% 10%, #405141, #1c3128 85%); }
 .placing .token { box-shadow: 0 0 0 2px #d5b779; }
@@ -73,6 +76,11 @@ defineEmits<{ choose: [seat: number] }>();
   .name { font-size: 13px; }
   .dense .name { font-size: 12px; }
 }
+@media (min-height: 681px) and (max-height: 820px) {
+  .felt.four-rows { padding: 10px; }
+  .four-rows .seat { min-height: 58px; gap: 2px; padding: 3px 2px; }
+  .four-rows .token { width: 25px; height: 25px; }
+}
 @media (max-height: 680px) {
   .felt { padding: 9px; }
   .seat { min-height: 65px; padding-block: 3px; gap: 2px; }
@@ -80,5 +88,12 @@ defineEmits<{ choose: [seat: number] }>();
   .dense .name { font-size: 11px; line-height: 13px; }
   .token { width: 29px; height: 29px; }
   .dense .token { width: 23px; height: 23px; }
+  .felt.four-rows { padding: 7px; }
+  .four-rows .seat-grid { gap: 3px; }
+  .four-rows .seat { min-height: 49px; padding: 1px; }
+  .four-rows .token { width: 21px; height: 21px; }
+  .four-rows .number { font-size: 14px; }
+  .four-rows .name { line-height: 12px; }
+  .four-rows .status { min-height: 10px; line-height: 10px; }
 }
 </style>

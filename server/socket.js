@@ -5,7 +5,8 @@ import { Server } from 'socket.io';
 import { Room, buildSettings } from './engine.js';
 import { ROOM_IDLE_TTL, SKIP_ROLE_REVEAL, TRUSTED_PROXIES, MAX_ROOMS } from './config.js';
 import { transaction } from './db.js';
-import { createAuth, sanitizeName } from './auth.js';
+import { createAuth } from './auth.js';
+import { nicknameAllowed, NICKNAME_REJECTED, sanitizeName } from './nickname.js';
 import { createRoomStore, serializeRoom, restoreRoom } from './roomStore.js';
 import { readOperations, recordMetrics } from './operations.js';
 import { initRealtime } from './realtime.js';
@@ -186,6 +187,52 @@ export async function initSocket(server, opts) {
       }
     }
   }
+  async function deleteAccount(user, requestingSocket) {
+    const pid = user.gameId;
+    const affected = [...rooms.values()].filter(room => room.players.has(pid) || room.departedPlayers.has(pid));
+    if (affected.some(room => room.gameStarted && !room.gameOver)) {
+      throw new ClientError('请等当前对局结束后再注销账号');
+    }
+    const matches = [...connections].filter(socket => socket.data.user?.gameId === pid);
+    await commitRooms(affected, () => {
+      for (const socket of matches) detach(socket);
+      for (const room of affected) {
+        const { seat, name } = room.players.get(pid) || room.departedPlayers.get(pid);
+        const names = new Set([name, user.name]);
+        if (seat) {
+          for (const round of room.voteHistory) {
+            if (round.namesBySeat?.[seat]) {
+              names.add(round.namesBySeat[seat]);
+              round.namesBySeat[seat] = '已注销玩家';
+            }
+          }
+        }
+        for (const row of [...room.news, ...room.history, ...room.privateHistory]) {
+          for (const nickname of names) {
+            if (!nickname) continue;
+            if (row.text === '房主已移交给 ' + nickname) row.text = '房主已移交给 已注销玩家';
+            if (seat) row.text = row.text.replaceAll(`${nickname}（${seat}号）`, `已注销玩家（${seat}号）`);
+          }
+        }
+        for (const key of room.receipts.keys()) {
+          if (key.startsWith(room.gameId + ':' + pid + ':')) room.receipts.delete(key);
+        }
+        apply(room.leave(pid));
+        room.departedPlayers.delete(pid);
+        changed(room);
+        if (!room.players.size) rooms.delete(room.code);
+      }
+    }, async connection => {
+      // The foreign keys revoke all sessions and remove suspension records.
+      const [result] = await connection.execute('DELETE FROM users WHERE id = ? AND game_id = ?', [user.id, pid]);
+      if (!result.affectedRows) throw new ClientError('账号已注销，请重新登录');
+    });
+    for (const socket of matches) {
+      socket.data.user = null;
+      socket.data.token = null;
+      if (socket !== requestingSocket) socket.emit('sessionExpired');
+    }
+  }
   function requireRoom(socket) {
     const room = roomOf(socket);
     if (!room) throw new ClientError('不在房间中');
@@ -197,6 +244,11 @@ export async function initSocket(server, opts) {
     if (old && old !== target && old.gameStarted && !old.gameOver) throw new ClientError('当前对局尚未结束，请保留本局座位');
   }
   function apply(result) { if (result?.error) throw new ClientError(result.error); return result || { ok: true }; }
+  function roomNickname(input, fallback) {
+    const name = sanitizeName(input) || fallback;
+    if (!nicknameAllowed(name)) throw new ClientError(NICKNAME_REJECTED);
+    return name;
+  }
 
   const commands = {
     createRoom(socket, payload) {
@@ -212,7 +264,7 @@ export async function initSocket(server, opts) {
       let code;
       do { code = Array.from({ length: 6 }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join(''); } while (rooms.has(code));
       const room = new Room({ code, settings, hostPlayerId: socket.data.user.gameId,
-        hostName: sanitizeName(payload.name) || socket.data.user.name, onChange: changed, skipRoleReveal: SKIP_ROLE_REVEAL });
+        hostName: roomNickname(payload.name, socket.data.user.name), onChange: changed, skipRoleReveal: SKIP_ROLE_REVEAL });
       rooms.set(code, room);
       attach(socket, room, socket.data.user.gameId);
       changed(room);
@@ -230,8 +282,10 @@ export async function initSocket(server, opts) {
         if (room._joinedPlayerCount() >= room.settings.playerCount) throw new ClientError('房间已满');
       }
       if (roomOf(socket) !== room) detach(socket, { remove: true });
-      if (!room.players.has(pid)) apply(room.addPlayer(pid, sanitizeName(payload.name) || socket.data.user.name));
-      else if (!room.gameStarted) room.players.get(pid).name = sanitizeName(payload.name) || room.players.get(pid).name;
+      if (!room.players.has(pid)) apply(room.addPlayer(pid, roomNickname(payload.name, socket.data.user.name)));
+      else if (!room.gameStarted && sanitizeName(payload.name)) {
+        room.players.get(pid).name = roomNickname(payload.name, room.players.get(pid).name);
+      }
       const player = room.players.get(pid);
       if (room.gameStarted && !room.gameOver && !player.connected && player.disconnectedAt) batch.rejoined++;
       attach(socket, room, pid);
@@ -349,6 +403,12 @@ export async function initSocket(server, opts) {
             if (cb) cb({ ok: true });
             return;
           }
+          if (event === 'deleteAccount') {
+            if (payload.confirmed !== true) return fail(cb, '请先确认注销');
+            await deleteAccount(user, socket);
+            if (cb) cb({ ok: true });
+            return;
+          }
 
           if (event === 'getProfile' || event === 'updateProfile' || event === 'linkEmail') {
             let result = { name: user.name, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked };
@@ -406,6 +466,7 @@ export async function initSocket(server, opts) {
     });
     for (const event of AUTH_EVENTS) on(event);
     on('logout');
+    on('deleteAccount');
     on('getProfile');
     on('updateProfile');
     on('linkEmail');

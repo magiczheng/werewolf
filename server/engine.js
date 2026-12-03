@@ -119,6 +119,7 @@ export class Room {
     this.skipRoleReveal = !!opts.skipRoleReveal;
 
     this.players = new Map(); // playerId -> Player
+    this.departedPlayers = new Map(); // Completed game members whose names may still appear in the recap.
     this.seatMap = new Array(this.settings.playerCount + 1).fill(null); // seat -> playerId
     this.connectedCount = 0;
 
@@ -300,6 +301,7 @@ export class Room {
     const p = this.players.get(playerId);
     if (!p) return { ok: true };
     if (this.gameStarted && !this.gameOver) return { error: '对局进行中，请保留座位；离线后可重新登录回到本局' };
+    if (this.gameOver) this.departedPlayers.set(playerId, { name: p.name, seat: p.seat });
     if (p.seat) this.seatMap[p.seat] = null;
     this.players.delete(playerId);
     if (playerId === this.hostPlayerId) {
@@ -397,6 +399,7 @@ export class Room {
     this.gameStarted = true;
     this.gameId = randomUUID();
     this.receipts.clear();
+    this.departedPlayers.clear();
     this.history = [];
     this.privateHistory = [];
     this.voteHistory = [];
@@ -1546,6 +1549,7 @@ export class Room {
     this.history = [];
     this.privateHistory = [];
     this.voteHistory = [];
+    this.departedPlayers.clear();
     this.receipts.clear();
     this.totalDeaths = 0;
     for (const p of this.players.values()) {

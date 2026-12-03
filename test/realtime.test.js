@@ -208,3 +208,47 @@ test('微信快速登录通过服务端兑换凭证，重复登录保持同一�
   const byMail = await targetClient.command('login', { email: added.email, password: 'another123' });
   assert.equal(byMail.gameId, wxOnly.gameId);
 });
+
+test('昵称审核覆盖注册、资料与房间；注销删除身份并撤销其他会话', { timeout: 8000 }, async t => {
+  const fixture = await createTestDb();
+  const server = createServer();
+  const runtime = await initSocket(server, { db: fixture.db, logger: false, auth: {
+    wechatAppId: 'wx0123456789abcdef',
+    exchangeWeChatCode: async () => ({ openId: 'review_OpenId' }),
+  } });
+  t.after(async () => { await runtime.close(); await fixture.close(); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = 'ws://127.0.0.1:' + server.address().port + '/realtime/v1';
+  const player = await connect(url, null, t);
+  const host = await connect(url, null, t);
+  const email = 'review@realtime.test';
+  const password = 'deleteReview432';
+
+  assert.match((await player.command('register', { email, password, name: '赌　博' })).error, /昵称/);
+  const { gameId, token } = await player.command('loginWeChat', { code: 'first-code' });
+  assert.ok(token);
+  assert.match((await player.command('updateProfile', { name: '裸·聊' })).error, /昵称/);
+  assert.equal((await player.command('updateProfile', { name: '月白' })).name, '月白');
+  assert.equal((await player.command('linkEmail', { mode: 'new', email, password })).email, email);
+  const otherSession = await connect(url, token, t);
+  assert.match((await player.command('createRoom', { name: '赌、球', settings: { playerCount: 9 } })).error, /昵称/);
+
+  assert.ok((await host.command('register', { email: 'host@realtime.test', password, name: '房主' })).ok);
+  const { roomCode } = await host.command('createRoom', { settings: { playerCount: 9 } });
+  assert.match((await player.command('joinRoom', { code: roomCode, name: '裸聊' })).error, /昵称/);
+  assert.ok((await player.command('joinRoom', { code: roomCode })).ok);
+  assert.ok((await player.command('sit', { seat: 2 }, { contextual: true })).ok);
+
+  assert.match((await player.command('deleteAccount')).error, /确认/);
+  assert.ok((await player.command('deleteAccount', { confirmed: true })).ok);
+  assert.match((await otherSession.command('getProfile')).error, /登录/);
+  assert.equal(host.state.players[1].name, null);
+  const [[saved]] = await fixture.db.execute('SELECT state FROM room_snapshots WHERE code = ?', [roomCode]);
+  assert.ok(saved && !saved.state.includes(gameId) && !saved.state.includes('月白'));
+  const [[{ count }]] = await fixture.db.execute('SELECT COUNT(*) AS count FROM users WHERE game_id = ?', [gameId]);
+  assert.equal(count, 0);
+  assert.match((await player.command('login', { email, password })).error, /错误/);
+  const newAccount = await player.command('loginWeChat', { code: 'second-code' });
+  assert.ok(newAccount.gameId && newAccount.gameId !== gameId);
+});

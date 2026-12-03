@@ -20,6 +20,7 @@ export function useRoom() {
   const error = ref('');
   const feedback = ref('');
   const busy = ref(false);
+  const pendingAction = ref('');
   let lastRoom = saved.code || '';
   let receipt = saved.receipt || null;
   let socket: ReturnType<typeof openGameSocket> | null = null;
@@ -121,17 +122,21 @@ export function useRoom() {
     status.value = 'offline';
   }
 
-  async function run<T>(work: (connection: ReturnType<typeof openGameSocket>) => Promise<T>) {
+  async function run<T>(work: (connection: ReturnType<typeof openGameSocket>) => Promise<T>, event = '') {
     if (!socket || status.value !== 'online' || busy.value) return false;
     const connection = socket;
     busy.value = true;
+    pendingAction.value = event;
     error.value = '';
     feedback.value = '';
     try { await work(connection); return true; }
     catch (err) {
       if (socket === connection) error.value = err instanceof Error ? err.message : '操作失败';
       return false;
-    } finally { busy.value = false; }
+    } finally {
+      pendingAction.value = '';
+      busy.value = false;
+    }
   }
 
   function saveSession(result: Session) {
@@ -198,26 +203,30 @@ export function useRoom() {
       };
       // Intentionally leaving does not qualify for automatic room restore.
       const leaving = event === 'leaveRoom';
-      if (leaving) clearRoom();
-      else receipt = context;
+      if (leaving) {
+        lastRoom = '';
+        receipt = null;
+      } else receipt = context;
       save();
       try {
         await connection.command(event, { ...payload, _context: context });
       } catch (err) {
         if (err instanceof CommandError) {
-          if (leaving && session.value) { lastRoom = room.roomCode; state.value = room; }
+          if (leaving && session.value) lastRoom = room.roomCode;
           receipt = null;
           save();
         }
-        else if (socket === connection) {
-          void connect();
+        else {
+          if (leaving) clearRoom();
+          if (socket === connection) void connect();
         }
         throw err;
       }
+      if (leaving) clearRoom();
       receipt = null;
-      feedback.value = label;
+      if (!leaving && state.value?.phaseId === context.phaseId) feedback.value = label;
       save();
-    });
+    }, event);
   }
   function logout() {
     return run(async connection => {
@@ -227,5 +236,13 @@ export function useRoom() {
       error.value = '';
     });
   }
-  return { session, state, status, feedback, error, busy, resume, pause, authenticate, authenticateWeChat, updateProfile, linkEmail, enter, createRoom, action, logout };
+  function deleteAccount() {
+    return run(async connection => {
+      await connection.command('deleteAccount', { confirmed: true });
+      session.value = null;
+      clearRoom();
+      uni.removeStorageSync(key);
+    });
+  }
+  return { session, state, status, feedback, error, busy, pendingAction, resume, pause, authenticate, authenticateWeChat, updateProfile, linkEmail, enter, createRoom, action, logout, deleteAccount };
 }
