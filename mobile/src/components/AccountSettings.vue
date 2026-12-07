@@ -147,21 +147,27 @@ async function submitEmail() {
       </template>
     </view>
 
-    <button v-if="!mode" class="sign-out" :disabled="disabled" @tap="emit('logout')">退出登录</button>
-    <view v-if="!mode" class="account-card">
-      <text class="section-title">协议与账号</text>
-      <view class="link-choices">
-        <button class="outline" @tap="emit('policy', 'terms')">用户服务协议</button>
-        <button class="outline" @tap="emit('policy', 'privacy')">隐私政策</button>
+    <view v-if="!mode" class="account-footer">
+      <view class="footer-links">
+        <button @tap="emit('policy', 'terms')">用户服务协议</button>
+        <button @tap="emit('policy', 'privacy')">隐私政策</button>
       </view>
-      <button class="outline delete-account" :disabled="disabled" @tap="emit('delete')">注销账号</button>
+      <view class="footer-links account-actions">
+        <button :disabled="disabled" @tap="emit('logout')">退出登录</button>
+        <button :disabled="disabled" @tap="emit('delete')">注销账号</button>
+      </view>
     </view>
   </view>
 </template>
 
 <style scoped>
 .email-consent { display: flex; align-items: center; gap: 6px; min-height: 44px; color: #c4d2c1; font-size: 13px; }
-.delete-account { color: #ffc3b1; }
+.account-footer { border-top: 1px solid #ad925449; }
+.footer-links { display: flex; justify-content: center; gap: 14px; }
+.footer-links button { margin: 0; background: transparent; color: #d9c79c; font-size: 13px; line-height: 44px; padding: 0 8px; }
+.footer-links button::after { border: 0; }
+.account-actions button { color: #c5cdbc; }
+.account-actions button:last-child { color: #e7b2a6; }
 .account-screen { display: grid; gap: 12px; padding-top: 12px; }
 .account-titlebar, .section-row, .linked-email { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .account-title { color: #f2dfb2; font-size: 26px; font-weight: 750; letter-spacing: .03em; }
@@ -179,12 +185,11 @@ async function submitEmail() {
 .link-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .account-input { min-width: 0; height: 44px; padding: 0 11px; border: 1px solid #687764; background: #101d18; color: #f7e8c7; border-radius: 9px; font-size: 15px; }
 .account-field { color: #dbd8bf; font-size: 12px; gap: 5px; }
-.gold, .outline, .sign-out { margin: 0; min-height: 44px; line-height: 42px; border: 1px solid #a68e5b84; border-radius: 9px; font-size: 13px; font-weight: 650; padding: 0 10px; }
+.gold, .outline { margin: 0; min-height: 44px; line-height: 42px; border: 1px solid #a68e5b84; border-radius: 9px; font-size: 13px; font-weight: 650; padding: 0 10px; }
 .gold { color: #261e11; background: linear-gradient(#eed298, #d9b979); border-color: #e7c482; }
 .outline { color: #edd9ad; background: #23352a; }
 .back { min-width: 64px; }
 .save-name { min-width: 68px; }
-.sign-out { justify-self: center; padding-inline: 18px; background: transparent; color: #debdab; border-color: #92746772; }
 button[disabled] { background: #29362c; color: #b1b6a2; border-color: #7a80645c; }
 .linked-email { align-items: baseline; font-size: 14px; }
 .email-value { overflow-wrap: anywhere; color: #e9dab6; }

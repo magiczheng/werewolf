@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch for queued Werewolf release events
+Requires=werewolf-webhook.service
+After=werewolf-webhook.service
+
+[Path]
+PathExistsGlob=/var/lib/werewolf-webhook/*.json
+
+[Install]
+WantedBy=multi-user.target

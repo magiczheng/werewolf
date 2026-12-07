@@ -39,7 +39,7 @@ function submit() {
 
 <template>
   <view class="guest">
-    <view class="guest-hero">
+    <view class="guest-hero" :class="{ compact: panel }">
       <image class="guest-art" src="/static/club-night.jpg" mode="aspectFill" />
       <view class="guest-shade" />
       <view class="hero-copy"><text class="guest-title">月夜俱乐部</text><text class="subtle">狼人杀 · 线下聚会助手</text></view>
@@ -108,6 +108,9 @@ function submit() {
 .legal-link::after { border: 0; }
 .guest,.stack,.intro,.access,.demo,.result { display:flex; flex-direction:column; gap:10px; }
 .guest-hero { position:relative; min-height:137px; overflow:hidden; border:1px solid #a58b5759; border-radius:15px; background:#172b24; }
+.guest-hero.compact { min-height:76px; }
+.compact .hero-copy { bottom:10px; }
+.compact .guest-title { font-size:20px; }
 .guest-art,.guest-shade { position:absolute; inset:0; width:100%; height:100%; }
 .guest-shade { background:linear-gradient(90deg,#0c1a15e8,#0c1a1544); }
 .hero-copy { position:absolute; left:14px; bottom:15px; display:grid; gap:4px; }

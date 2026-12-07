@@ -12,7 +12,6 @@ onLoad(options => {
 
 <template>
   <view class="legal">
-    <text class="title">{{ title }}</text>
     <template v-if="kind === 'privacy'">
       <view class="section">
         <text class="heading">游客体验</text>
@@ -55,8 +54,8 @@ onLoad(options => {
 </template>
 
 <style scoped>
-.legal { min-height: 100vh; box-sizing: border-box; padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); background: #101d18; color: #d1dbcf; }
-.title { display: block; margin-bottom: 20px; color: #f1dfb7; font-size: 26px; font-weight: 700; }
-.section { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 14px; border: 1px solid #ad92544d; border-radius: 12px; background: #192b23; font-size: 14px; line-height: 1.65; }
-.heading { color: #f1dfb7; font-size: 16px; font-weight: 650; }
+.legal { box-sizing: border-box; padding: 4px 22px calc(22px + env(safe-area-inset-bottom)); background: #101d18; color: #d1dbcf; }
+.section { display: flex; flex-direction: column; gap: 10px; padding: 18px 0; border-bottom: 1px solid #ad925435; font-size: 15px; line-height: 1.72; }
+.section:last-child { border-bottom: 0; }
+.heading { color: #f1dfb7; font-size: 17px; font-weight: 650; }
 </style>

@@ -123,18 +123,17 @@ class DeploymentTests(unittest.TestCase):
         self.deployer.backup.assert_called_once()
         self.deployer.check_health.assert_called_once_with(SHA)
 
-    def test_local_build_checks_image_before_touching_production(self):
+    def test_current_source_build_is_replaced_by_ci_image_once(self):
         payload = json.dumps({'workflow_runs': [run()]}).encode()
-        self.deployer.build_source = Mock(return_value=self.image)
-        self.deployer.smoke_test = Mock(side_effect=ValueError('bad local image'))
-        with patch.object(m, 'request', return_value=io.BytesIO(payload)), patch.object(m, 'Registry') as registry:
-            with self.assertRaisesRegex(ValueError, 'bad local image'):
-                self.deployer.run(build_from_source=True)
-            registry.assert_not_called()
-        self.deployer.build_source.assert_called_once_with(SHA)
-        self.deployer.smoke_test.assert_called_once_with(self.image, SHA)
-        self.deployer.backup.assert_not_called()
-        self.assertEqual((self.root / '.env').read_text(), self.old_env)
+        self.deployer.deploy_image = Mock()
+        state = {'revision': SHA, 'run_number': 7, 'image': f'werewolf-local:sha-{SHA}'}
+        self.deployer.save_state(state)
+        with patch.object(m, 'request', side_effect=lambda *args: io.BytesIO(payload)):
+            self.deployer.run()
+            self.deployer.deploy_image.assert_called_once_with(self.release)
+            self.deployer.save_state({**state, 'image': f'ghcr.io/{m.REPO}:sha-{SHA}'})
+            self.deployer.run()
+        self.assertEqual(self.deployer.deploy_image.call_count, 1)
 
     def test_mysql_backup_only_publishes_complete_dump(self):
         def dump(args, **options):

@@ -1,0 +1,11 @@
+[Unit]
+Description=Deploy the GitHub CI image from a Werewolf webhook
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/werewolf-webhook/webhook.py --deploy-pending
+TimeoutStartSec=25min
+UMask=0077
+NoNewPrivileges=true

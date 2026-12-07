@@ -151,6 +151,7 @@ function confirmDeletion() {
     title: '永久注销账号？',
     content: '微信和邮箱登录身份都会解绑，当前登录会失效。注销后无法恢复原账号。',
     confirmText: '确认注销',
+    cancelText: '取消',
     confirmColor: '#a53b38',
     success: async ({ confirm }) => {
       if (confirm && await deleteAccount()) {
@@ -433,7 +434,7 @@ function tapSeat(target: number) {
 </script>
 
 <template>
-  <view class="screen" :class="{ 'auth-screen': !session, 'guest-screen': !session && !loginOpen, 'room-screen': state, 'full-table': state && state.players.length > 12, night, victory: state?.gameOver }">
+  <view class="screen" :class="{ 'auth-screen': !session && (loginOpen || !guestRoom), 'login-screen': !session && loginOpen, 'guest-screen': !session && !loginOpen && !guestRoom, 'room-screen': state, 'full-table': state && state.players.length > 12, night, victory: state?.gameOver }">
     <view class="top-line">
       <view v-if="session" class="brand"><image class="club-mark" src="/static/club-mark.jpg" mode="aspectFit" aria-hidden="true" /><text>月夜俱乐部</text></view>
       <view class="top-controls">
@@ -450,7 +451,7 @@ function tapSeat(target: number) {
       <!-- #ifdef MP-WEIXIN -->
       <GuestLobby v-if="!loginOpen && !guestRoom" :invite="validCode" @login="openLogin" @room="openGuestRoom" @policy="openPolicy" />
       <!-- #endif -->
-      <view v-if="loginOpen">
+      <view v-if="loginOpen" class="login-layout" :class="{ 'email-layout': emailMode }">
       <view class="hero">
         <image class="hero-art" src="/static/club-night.jpg" mode="aspectFill" />
         <view class="hero-shade" />
@@ -460,13 +461,6 @@ function tapSeat(target: number) {
         <text class="form-title">{{ !emailMode ? '登录狼人杀' : register ? '注册账号' : '邮箱登录' }}</text>
         <!-- #ifdef MP-WEIXIN -->
         <text class="subtle">登录用于创建或加入房间。微信快捷登录不会读取手机号、微信头像或微信昵称。</text>
-        <view class="consent-row">
-          <checkbox-group @change="consent = $event.detail.value.includes('accepted')">
-            <label class="consent-choice"><checkbox value="accepted" :checked="consent" color="#96723d" />我已阅读并同意</label>
-          </checkbox-group>
-          <button class="policy-link" @tap="openPolicy('terms')">用户服务协议</button>
-          <button class="policy-link" @tap="openPolicy('privacy')">隐私政策</button>
-        </view>
         <!-- #endif -->
         <view v-if="feedback || error" aria-live="polite" class="notice" :class="{ warning: error }">{{ error || feedback }}</view>
         <!-- #ifdef MP-WEIXIN -->
@@ -497,9 +491,18 @@ function tapSeat(target: number) {
           </view>
         </template>
         <!-- #ifdef MP-WEIXIN -->
-        <button class="quiet auth-switch" :disabled="busy" @tap="closeLogin">{{ guestRoom ? '返回房间设置' : '返回游客体验' }}</button>
+        <button class="quiet auth-switch guest-return" :disabled="busy" @tap="closeLogin">{{ guestRoom ? '返回房间设置' : '返回游客体验' }}</button>
         <!-- #endif -->
       </view>
+      <!-- #ifdef MP-WEIXIN -->
+        <view class="consent-row">
+          <checkbox-group @change="consent = $event.detail.value.includes('accepted')">
+            <label class="consent-choice"><checkbox value="accepted" :checked="consent" color="#96723d" />我已阅读并同意</label>
+          </checkbox-group>
+          <button class="policy-link" @tap="openPolicy('terms')">用户服务协议</button>
+          <button class="policy-link" @tap="openPolicy('privacy')">隐私政策</button>
+        </view>
+      <!-- #endif -->
       </view>
     </template>
 
@@ -749,7 +752,12 @@ function tapSeat(target: number) {
 .home-copy { min-width: 0; }
 .account-entry { flex: none; }
 .auth-screen { position: relative; }
-.consent-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.login-screen, .login-layout { display: flex; flex-direction: column; }
+.login-layout { flex: 1; }
+.login-layout .auth-panel { margin-bottom: 12px; }
+.consent-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 9px; margin-top: auto; border-top: 1px solid #a68e593d; padding: 4px 0; }
+.email-layout .hero { height: 96px; }
+.email-layout .hero-copy { bottom: 10px; }
 .consent-choice { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #d7decd; min-height: 44px; }
 .policy-link { margin: 0; padding: 0 2px; background: transparent; color: #ebcb8a; font-size: 13px; line-height: 44px; text-decoration: underline; }
 .policy-link::after { border: 0; }
@@ -780,6 +788,7 @@ function tapSeat(target: number) {
 .auth-switch { margin: 0 auto; min-height: 44px; line-height: 44px; }
 .auth-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; }
 .auth-options .quiet { min-height: 44px; line-height: 44px; }
+.guest-return { color: #bdc8b8; }
 .wechat-login { min-height: 48px; line-height: 46px; font-size: 15px; }
 .secondary.compact { width: auto; min-height: 36px; line-height: 34px; padding: 0 9px; white-space: nowrap; }
 .tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; margin-bottom: 10px; background: #101d19; border: 1px solid #bc9d5d43; border-radius: 10px; }

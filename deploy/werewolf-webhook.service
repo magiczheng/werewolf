@@ -1,0 +1,16 @@
+[Unit]
+Description=Receive signed Werewolf GitHub deployment webhooks
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/werewolf-webhook/webhook.py
+DynamicUser=true
+StateDirectory=werewolf-webhook
+StateDirectoryMode=0700
+LoadCredential=webhook-secret:/etc/werewolf/webhook-secret
+NoNewPrivileges=true
+UMask=0077
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
