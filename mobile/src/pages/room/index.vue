@@ -14,13 +14,14 @@ import type { Player } from '../../protocol';
 
 // #ifdef MP-WEIXIN
 import { useVoice } from '../../voice';
+import { submittedNickname } from '../../nickname';
 import GuestLobby from '../../components/GuestLobby.vue';
 
 const voice = useVoice();
 const voicePanel = ref(false);
 // #endif
 
-const { session, state, status, feedback, error, busy, pendingAction, resume, pause, authenticate, authenticateWeChat, updateProfile, linkEmail, enter, createRoom, action, logout, deleteAccount } = useRoom();
+const { session, state, status, feedback, error, busy, pendingAction, resume, pause, authenticate, authenticateWeChat, updateProfile, setAvatar, linkEmail, enter, createRoom, action, logout, deleteAccount } = useRoom();
 const email = ref('');
 const password = ref('');
 const name = ref('');
@@ -203,8 +204,8 @@ function closeLogin() {
   name.value = '';
   pause();
 }
-function signInWeChat() {
-  if (allowLogin()) void authenticateWeChat();
+function signInWeChat(event: Event) {
+  if (allowLogin()) void authenticateWeChat(submittedNickname(event));
 }
 function changeVoice(event: Event) {
   voice.setEnabled((event as CustomEvent<{ value: boolean }>).detail.value);
@@ -466,12 +467,18 @@ function tapSeat(target: number) {
       <view class="panel auth-panel">
         <text class="form-title">{{ !emailMode ? '登录狼人杀' : register ? '注册账号' : '邮箱登录' }}</text>
         <!-- #ifdef MP-WEIXIN -->
-        <text class="subtle">登录用于创建或加入房间。微信快捷登录不会读取手机号、微信头像或微信昵称。</text>
+        <text class="subtle">登录后可创建或加入房间。已设置的游戏昵称会保留。</text>
         <!-- #endif -->
         <view v-if="feedback || error" aria-live="polite" class="notice" :class="{ warning: error }">{{ error || feedback }}</view>
         <!-- #ifdef MP-WEIXIN -->
         <template v-if="!emailMode">
-          <button class="primary wechat-login" :disabled="unavailable" @tap="signInWeChat">{{ busy ? '正在登录…' : '微信快速登录' }}</button>
+          <form @submit="signInWeChat">
+            <view class="field-group">
+              <text class="field-label">默认昵称（选填）</text>
+              <input name="nickname" class="field" type="nickname" aria-label="默认昵称" maxlength="12" placeholder="点此选用微信昵称" />
+              <button class="primary wechat-login" form-type="submit" :disabled="unavailable">{{ busy ? '正在登录…' : '微信快速登录' }}</button>
+            </view>
+          </form>
           <button class="quiet auth-switch" :disabled="busy" @tap="changeLoginMode">使用邮箱登录</button>
         </template>
         <!-- #endif -->
@@ -514,7 +521,7 @@ function tapSeat(target: number) {
 
     <template v-if="!state">
       <AccountSettings v-if="accountOpen && session" :account="session" :disabled="unavailable" :busy="busy"
-        :error="error" :feedback="feedback" :update="updateProfile" :link="linkEmail"
+        :error="error" :feedback="feedback" :update="updateProfile" :set-avatar="setAvatar" :link="linkEmail"
         @close="toggleAccount(false)" @clear-notice="clearNotice" @logout="logout" @delete="confirmDeletion" @policy="openPolicy" />
 
       <view v-if="session || guestRoom" v-show="homeVisible && !accountOpen" class="home-main">

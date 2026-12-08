@@ -79,8 +79,20 @@ export function createRoomStore(db) {
       const [rows] = await db.query('SELECT code, state FROM room_snapshots');
       const rooms = [];
       for (const row of rows) {
-        try { rooms.push(restoreRoom(row.state, onChange)); }
-        catch (error) { console.error(JSON.stringify({ level: 'error', event: 'room_restore_failed', roomCode: row.code, message: error.message })); }
+        let room;
+        try { room = restoreRoom(row.state, onChange); }
+        catch (error) {
+          console.error(JSON.stringify({ level: 'error', event: 'room_restore_failed', roomCode: row.code, message: error.message }));
+          continue;
+        }
+        // Profile photos belong to the account. Reconcile restored seats with the current profile,
+        // including if a restart interrupted a switch to an existing email account.
+        const ids = [...room.players.keys()];
+        const [photos] = await db.query(`SELECT game_id, avatar_key FROM users
+          JOIN user_avatars ON user_avatars.user_id = users.id WHERE game_id IN (?)`, [ids]);
+        const keys = new Map(photos.map(photo => [photo.game_id, photo.avatar_key]));
+        for (const p of room.players.values()) p.avatarKey = keys.get(p.playerId) || null;
+        rooms.push(room);
       }
       return rooms;
     },

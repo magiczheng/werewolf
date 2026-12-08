@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import type { Session } from '../protocol';
+import { avatarUrl } from '../server';
+import PlayerPortrait from './PlayerPortrait.vue';
+import { submittedNickname } from '../nickname';
 
 type LinkMode = 'existing' | 'new';
 const props = defineProps<{
@@ -10,6 +13,7 @@ const props = defineProps<{
   error: string;
   feedback: string;
   update: (name: string) => Promise<boolean>;
+  setAvatar: (path: string | null) => Promise<boolean>;
   link: (mode: LinkMode, email: string, password: string) => Promise<boolean>;
 }>();
 const emit = defineEmits<{ close: []; logout: []; clearNotice: []; delete: []; policy: [kind: 'privacy' | 'terms'] }>();
@@ -20,10 +24,29 @@ const password = ref('');
 const confirmPassword = ref('');
 const emailConsent = ref(false);
 const localError = ref('');
-const action = ref<'name' | 'email' | ''>('');
+const action = ref<'name' | 'email' | 'avatar' | ''>('');
+const preview = ref('');
 const changed = computed(() => nickname.value.trim() !== props.account.name);
 const mark = computed(() => /^玩家[A-F0-9]{6}$/.test(props.account.name) ? '☾' : Array.from(props.account.name)[0] || '☾');
 watch(() => props.account.name, value => { nickname.value = value; });
+watch(() => props.account.gameId, () => { preview.value = ''; });
+
+// #ifdef MP-WEIXIN
+function chooseAvatar(event: { detail?: { avatarUrl?: string } }) {
+  const path = event.detail?.avatarUrl;
+  if (!path) return;
+  localError.value = '';
+  emit('clearNotice');
+  preview.value = path;
+}
+async function saveAvatar(path: string | null) {
+  if (props.disabled) return;
+  localError.value = '';
+  action.value = 'avatar';
+  try { if (await props.setAvatar(path)) preview.value = ''; }
+  finally { action.value = ''; }
+}
+// #endif
 
 function inputValue(event: Event) {
   return (event as CustomEvent<{ value: string }>).detail?.value ?? (event.target as HTMLInputElement | null)?.value ?? '';
@@ -41,17 +64,19 @@ function confirmNew(event: Event) {
 }
 function choose(value: LinkMode | null) {
   mode.value = value;
+  preview.value = '';
   password.value = '';
   confirmPassword.value = '';
   emailConsent.value = false;
   localError.value = '';
   emit('clearNotice');
 }
-async function saveName() {
-  if (props.disabled || !changed.value || !nickname.value.trim()) return;
+async function saveName(value: string) {
+  const clean = value.trim();
+  if (props.disabled || clean === props.account.name || !clean) return;
   localError.value = '';
   action.value = 'name';
-  try { await props.update(nickname.value.trim()); }
+  try { await props.update(clean); }
   finally { action.value = ''; }
 }
 async function submitEmail() {
@@ -82,12 +107,32 @@ async function submitEmail() {
       <text class="account-title">账号设置</text>
       <button class="outline back" :disabled="busy" @tap="emit('close')">返回</button>
     </view>
-    <view class="account-hero" :class="{ compact: mode }">
-      <view class="account-mark" aria-hidden="true">{{ mark }}</view>
-      <view class="account-person">
-        <text class="player-name">{{ account.name }}</text>
-        <text class="meta">{{ account.wechatLinked ? '微信账号' : '邮箱账号' }}</text>
+    <view class="profile-card">
+      <view class="account-hero" :class="{ compact: mode }">
+        <view class="account-mark" aria-hidden="true">
+          <PlayerPortrait :src="preview || avatarUrl(account.avatarKey)" :label="mark" />
+        </view>
+        <view class="account-person">
+          <text class="player-name">{{ account.name }}</text>
+          <text class="meta">{{ account.wechatLinked ? '微信账号' : '邮箱账号' }}</text>
+        </view>
+        <!-- #ifdef MP-WEIXIN -->
+        <button v-if="!mode" class="outline avatar-picker" open-type="chooseAvatar" :disabled="busy" @chooseavatar="chooseAvatar">
+          {{ account.avatarKey || preview ? '更换头像' : '选择微信头像' }}
+        </button>
+        <!-- #endif -->
       </view>
+
+      <!-- #ifdef MP-WEIXIN -->
+      <view v-if="!mode" class="avatar-details" :class="{ previewing: preview }">
+        <text class="meta">{{ preview ? '保存后，同房玩家就能在座位图上看到这个头像。' : '头像选填，保存后会展示给同房玩家。' }}</text>
+        <view v-if="preview" class="link-choices">
+          <button class="outline" :disabled="busy" @tap="preview = ''">取消</button>
+          <button class="gold" :disabled="disabled" @tap="saveAvatar(preview)">{{ action === 'avatar' ? '保存中…' : '保存头像' }}</button>
+        </view>
+        <button v-else-if="account.avatarKey" class="remove-avatar" :disabled="disabled" @tap="saveAvatar(null)">{{ action === 'avatar' ? '移除中…' : '移除头像' }}</button>
+      </view>
+      <!-- #endif -->
     </view>
 
     <view v-if="localError || error || feedback" class="account-notice" :class="{ warning: localError || error }" aria-live="polite">
@@ -96,14 +141,27 @@ async function submitEmail() {
 
     <view v-if="!mode" class="account-card">
       <view class="section-row"><text class="section-title">游戏昵称</text><text class="meta">最多 12 个字</text></view>
-      <view class="name-form">
-        <input v-model="nickname" class="account-input" aria-label="游戏昵称" maxlength="12" :disabled="busy"
-          confirm-type="done" @confirm="saveName" />
-        <button class="gold save-name" :disabled="disabled || !changed || !nickname.trim()" @tap="saveName">
-          {{ action === 'name' ? '保存中…' : '保存' }}
-        </button>
-      </view>
+      <form @submit="saveName(submittedNickname($event))">
+        <view class="name-form">
+          <!-- #ifdef MP-WEIXIN -->
+          <input v-model="nickname" name="nickname" type="nickname" class="account-input" aria-label="游戏昵称" maxlength="12" :disabled="busy"
+            @blur="nickname = inputValue($event)" confirm-type="done" />
+          <!-- #endif -->
+          <!-- #ifndef MP-WEIXIN -->
+          <input v-model="nickname" name="nickname" class="account-input" aria-label="游戏昵称" maxlength="12" :disabled="busy"
+            confirm-type="done" @confirm="saveName(nickname)" />
+          <!-- #endif -->
+          <button class="gold save-name" form-type="submit" :disabled="disabled || !changed || !nickname.trim()">
+            {{ action === 'name' ? '保存中…' : '保存' }}
+          </button>
+        </view>
+      </form>
+      <!-- #ifdef MP-WEIXIN -->
+      <text class="meta">点输入框可选用微信昵称。保存后，建房和入房会默认填入。</text>
+      <!-- #endif -->
+      <!-- #ifndef MP-WEIXIN -->
       <text class="meta">创建或加入新房间时默认使用这个昵称。</text>
+      <!-- #endif -->
     </view>
 
     <view class="account-card">
@@ -119,7 +177,7 @@ async function submitEmail() {
         </view>
       </template>
       <template v-else>
-        <text class="meta">{{ mode === 'existing' ? '绑定后沿用已有邮箱账号的昵称和游戏身份。' : '为当前微信账号添加邮箱和密码，保留昵称和游戏身份。' }}</text>
+        <text class="meta">{{ mode === 'existing' ? '绑定后沿用邮箱账号的昵称和游戏身份。如果邮箱账号尚未设置头像，将保留你在微信端选择的头像。' : '为当前微信账号添加邮箱和密码，保留昵称、头像和游戏身份。' }}</text>
         <view class="account-fields">
           <view class="account-field">
             <text>邮箱</text>
@@ -171,12 +229,18 @@ async function submitEmail() {
 .account-screen { display: grid; gap: 12px; padding-top: 12px; }
 .account-titlebar, .section-row, .linked-email { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .account-title { color: var(--ww-ink); font-size: 26px; font-weight: 750; letter-spacing: .03em; }
-.account-hero { display: flex; align-items: center; gap: 13px; padding: 15px 16px; border-radius: var(--ww-radius-lg); border: 1px solid var(--ww-line); background: linear-gradient(115deg, #243c32, var(--ww-surface)); }
+.profile-card { border-radius: var(--ww-radius-lg); border: 1px solid var(--ww-line); background: linear-gradient(115deg, #243c32, var(--ww-surface)); }
+.account-hero { display: flex; align-items: center; gap: 13px; padding: 15px 16px; }
 .account-mark { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 1px solid #e2c27b; border-radius: 50%; color: #211b10; background: #e5c883; font-size: 19px; font-weight: 750; }
 .account-hero.compact { padding-block: 9px; }
 .account-hero.compact .account-mark { width: 36px; height: 36px; font-size: 16px; }
 .account-person, .account-card, .account-field, .account-fields { min-width: 0; display: grid; gap: 9px; }
 .account-person { gap: 2px; }
+.account-hero .avatar-picker { margin-left: auto; flex: none; }
+.avatar-details { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 15px; padding: 8px 0; border-top: 1px solid var(--ww-divider); }
+.avatar-details.previewing { display: grid; padding-bottom: 12px; }
+.remove-avatar { flex: none; margin: 0; padding: 0 4px; min-height: 36px; line-height: 36px; background: transparent; color: var(--ww-accent); font-size: 12px; }
+.remove-avatar::after { border: none; }
 .player-name { color: var(--ww-ink); font-size: 16px; font-weight: 720; overflow-wrap: anywhere; }
 .meta { color: #bac7b4; font-size: 12px; line-height: 1.5; }
 .account-card { padding: 13px; border-radius: var(--ww-radius); border: 1px solid var(--ww-divider); background: var(--ww-surface); }

@@ -1,8 +1,11 @@
 import { ref, shallowRef } from 'vue';
 import { CommandError, openGameSocket } from './realtime';
+import { serverOrigin as origin } from './server';
+// #ifdef MP-WEIXIN
+import { readAvatarPixels } from './wechatAvatar';
+// #endif
 import type { AccountProfile, ActionContext, RoomSettings, RoomState, Session } from './protocol';
 
-const origin = (import.meta.env.VITE_WW_SERVER || (import.meta.env.DEV ? 'http://127.0.0.1:3000' : '')).replace(/\/$/, '');
 const socketUrl = /^https?:\/\/[^/?#\s]+$/.test(origin) ? origin.replace(/^http/, 'ws') + '/realtime/v1' : '';
 
 interface SavedRoom {
@@ -140,14 +143,14 @@ export function useRoom() {
   }
 
   function saveSession(result: Session) {
-    session.value = { token: result.token, email: result.email, name: result.name, gameId: result.gameId, wechatLinked: result.wechatLinked };
+    session.value = { token: result.token, email: result.email, name: result.name, gameId: result.gameId, wechatLinked: result.wechatLinked, avatarKey: result.avatarKey };
     save();
   }
 
   function authenticate(event: 'login' | 'register', payload: { email: string; password: string; name: string }) {
     return run(async connection => saveSession(await connection.command<Session>(event, payload)));
   }
-  async function authenticateWeChat() {
+  async function authenticateWeChat(nickname: string) {
     // #ifdef MP-WEIXIN
     return run(async connection => {
       const code = await new Promise<string>((resolve, reject) => {
@@ -157,7 +160,7 @@ export function useRoom() {
           fail: () => reject(new Error('微信登录未完成，请重试')),
         });
       });
-      saveSession(await connection.command<Session>('loginWeChat', { code }));
+      saveSession(await connection.command<Session>('loginWeChat', { code, nickname }));
     });
     // #endif
   }
@@ -177,6 +180,21 @@ export function useRoom() {
       saveSession({ ...profile, token });
       feedback.value = mode === 'existing' ? '已绑定原邮箱账号' : '已开通邮箱登录';
     });
+  }
+  async function setAvatar(path: string | null) {
+    // #ifdef MP-WEIXIN
+    return run(async connection => {
+      const token = session.value?.token;
+      const pixels = path ? await readAvatarPixels(path) : null;
+      const result = await connection.command<{ avatarKey: string | null }>('setAvatar', { pixels });
+      if (!session.value || session.value.token !== token) return;
+      saveSession({ ...session.value, avatarKey: result.avatarKey });
+      feedback.value = path ? '头像已保存' : '已移除头像';
+    }, 'setAvatar');
+    // #endif
+    // #ifndef MP-WEIXIN
+    return false;
+    // #endif
   }
   function enter(code: string, name?: string) {
     return run(async connection => {
@@ -244,5 +262,5 @@ export function useRoom() {
       uni.removeStorageSync(key);
     });
   }
-  return { session, state, status, feedback, error, busy, pendingAction, resume, pause, authenticate, authenticateWeChat, updateProfile, linkEmail, enter, createRoom, action, logout, deleteAccount };
+  return { session, state, status, feedback, error, busy, pendingAction, resume, pause, authenticate, authenticateWeChat, updateProfile, setAvatar, linkEmail, enter, createRoom, action, logout, deleteAccount };
 }

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { Player } from '../protocol';
+import { avatarUrl } from '../server';
+import PlayerPortrait from './PlayerPortrait.vue';
 
 defineProps<{
   seats: { player: Player; own: boolean; status: string; activity: string; enabled: boolean; selected: boolean }[];
@@ -22,8 +24,11 @@ defineEmits<{ choose: [seat: number] }>();
         :aria-label="seat.player.seat + '号 ' + (seat.player.name || '空位') + ' ' + seat.status"
         hover-class="none" @tap="!locked && seat.enabled && $emit('choose', seat.player.seat)">
         <view class="token">
-          <image v-if="finished && seat.player.role" class="result-art" :src="'/static/roles/' + seat.player.role + '.jpg'" mode="aspectFill" />
-          <text class="number">{{ seat.player.seat }}</text>
+          <PlayerPortrait v-if="seat.player.avatarKey" :key="seat.player.avatarKey" :src="avatarUrl(seat.player.avatarKey)" :label="seat.player.seat" seat-badge />
+          <template v-else>
+            <image v-if="finished && seat.player.role" class="result-art" :src="'/static/roles/' + seat.player.role + '.jpg'" mode="aspectFill" />
+            <text class="number">{{ seat.player.seat }}</text>
+          </template>
           <text v-if="seat.activity === 'done' || seat.enabled && !seat.player.name || seat.player.isSheriff"
             class="marker">{{ seat.player.isSheriff ? '警' : seat.activity === 'done' ? '✓' : '+' }}</text>
         </view>
@@ -60,7 +65,8 @@ defineEmits<{ choose: [seat: number] }>();
 .empty .token { border-style: dashed; background: var(--ww-surface); }
 .pending .token { border-color: #dbbd7f; }
 .done .token { border-color: #86bf9b; }
-.number { position: relative; z-index: 1; font-variant-numeric: tabular-nums; font-size: 18px; font-weight: 720; line-height: 1; }
+.token { font-variant-numeric: tabular-nums; font-size: 18px; font-weight: 720; }
+.number { position: relative; z-index: 1; font-size: inherit; line-height: 1; }
 .marker { position: absolute; z-index: 2; right: -8px; top: -3px; min-width: 14px; height: 14px; padding: 0 1px; text-align: center; line-height: 14px; border: 1px solid #b49256; border-radius: 9px; background: #273c2b; color: #f2db9e; font-size: 9px; }
 .result-art { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; }
 .result-art + .number { color: #fff4d6; text-shadow: 0 1px 3px #000, 0 1px 4px #000; }

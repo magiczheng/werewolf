@@ -173,6 +173,14 @@ test('管理员权限、账号停用与恢复、审计和运营配置持久化',
   }, owner));
   assert.equal(created.status, 200);
   const reader = await login('reviewer', (await created.json()).password);
+  const deleteUser = (cookie, fields = {}) => request('/api/users/delete', post({
+    id: wechatSession.id, reason: '移除测试玩家', confirmed: true, ...fields,
+  }, cookie));
+  assert.equal((await deleteUser(reader)).status, 403);
+  const operator = await request('/api/operators', post({ username: 'staff', role: 'operator', action: 'create', reason: '测试权限' }, owner));
+  assert.equal((await deleteUser(await login('staff', (await operator.json()).password))).status, 403);
+  assert.equal((await deleteUser(owner, { confirmed: false })).status, 400);
+  assert.equal((await deleteUser(owner, { reason: '' })).status, 400);
   const userAction = (cookie, id, action, reason) => request('/api/users/action', post({ id, action, reason }, cookie));
   assert.equal((await userAction(reader, session.id, 'suspend', '验证权限限制')).status, 403);
   assert.equal((await userAction(owner, session.id, 'suspend', '')).status, 400);
@@ -181,6 +189,14 @@ test('管理员权限、账号停用与恢复、审计和运营配置持久化',
   assert.equal((await player.login(email, password)).error, '账号已暂停登录');
   assert.equal((await userAction(owner, wechatSession.id, 'suspend', '验证微信快捷登录停用')).status, 200);
   assert.equal((await player.loginWeChat('valid-credential')).error, '账号已暂停登录');
+  assert.equal((await deleteUser(owner)).status, 200);
+  assert.equal((await deleteUser(owner)).status, 404);
+  for (const [table, column] of [['users', 'id'], ['sessions', 'user_id'], ['user_suspensions', 'user_id'], ['user_avatars', 'user_id']]) {
+    const [[{ count }]] = await db.execute(`SELECT COUNT(*) AS count FROM ${table} WHERE ${column} = ?`, [wechatSession.id]);
+    assert.equal(count, 0, table);
+  }
+  const replacement = await player.loginWeChat('valid-credential');
+  assert.ok(replacement.token && replacement.gameId !== wechatSession.gameId);
   assert.equal((await userAction(owner, session.id, 'restore', '恢复验证账号')).status, 200);
   const renewed = await player.login(email, password);
   assert.ok(renewed.token);
@@ -196,6 +212,8 @@ test('管理员权限、账号停用与恢复、审计和运营配置持久化',
   const audit = await (await request('/api/audit', { headers: { Cookie: owner } })).json();
   assert.ok(audit.entries.some(({ actor, action, reason }) =>
     actor === 'admin' && action === 'user_suspend' && reason === '验证邮箱登录停用'));
+  assert.ok(audit.entries.some(({ actor, action, target }) =>
+    actor === 'admin' && action === 'user_delete' && target === String(wechatSession.id)));
   const removed = await request('/api/operators', post({ username: 'reviewer', action: 'remove', reason: '审核完成' }, owner));
   assert.equal(removed.status, 200);
   assert.equal((await request('/api/overview', { headers: { Cookie: reader } })).status, 401);

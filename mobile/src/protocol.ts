@@ -3,6 +3,7 @@ export interface AccountProfile {
   name: string;
   gameId: string;
   wechatLinked?: boolean;
+  avatarKey?: string | null;
 }
 
 export interface Session extends AccountProfile {
@@ -24,6 +25,7 @@ export interface RoomSettings {
 }
 
 export interface Player {
+  avatarKey?: string;
   seat: number;
   name: string | null;
   alive: boolean;

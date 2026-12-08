@@ -1692,6 +1692,7 @@ export class Room {
       const showRole = p.revealed || !!this.gameOver;
       arr.push({
         seat, name: p.name, alive: p.alive, connected: p.connected,
+        ...(p.avatarKey ? { avatarKey: p.avatarKey } : {}),
         isSheriff: this.sheriff === seat,
         revealed: !!p.revealed,
         role: showRole ? p.role : null,

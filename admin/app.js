@@ -22,6 +22,7 @@ const roleName = { owner: '所有者', operator: '运营', viewer: '只读' };
 const actorCanEdit = () => admin?.role === 'owner' || admin?.role === 'operator';
 const actions = {
   sign_in: '登录后台', owner_password_set: '设置所有者密码', user_suspend: '暂停账号', user_restore: '恢复账号', user_revoke: '撤销会话',
+  user_delete: '永久删除用户',
   room_close: '关闭房间', room_recover: '处理离线操作', settings_save: '保存运营设置',
   operator_create: '添加管理员', operator_remove: '移除管理员',
 };
@@ -211,10 +212,13 @@ function renderUsers(users) {
     if (actorCanEdit()) {
       const display = user.name + '（账号 #' + user.id + '）';
       const action = user.suspended ? 'restore' : 'suspend';
-      cells.push(actionRow(decision('users/action', 'user_' + action, { id: user.id, action },
-        (user.suspended ? '重新允许登录 ' : '结束当前会话并禁止再次登录 ') + display + '。', !user.suspended),
-      ...(user.suspended ? [] : [decision('users/action', 'user_revoke', { id: user.id, action: 'revoke' },
-        '让 ' + display + ' 退出所有设备，并要求重新登录。')])));
+      const controls = [decision('users/action', 'user_' + action, { id: user.id, action },
+        (user.suspended ? '重新允许登录 ' : '结束当前会话并禁止再次登录 ') + display + '。', !user.suspended)];
+      if (!user.suspended) controls.push(decision('users/action', 'user_revoke', { id: user.id, action: 'revoke' },
+        '让 ' + display + ' 退出所有设备，并要求重新登录。'));
+      if (admin.role === 'owner') controls.push(decision('users/delete', 'user_delete', { id: user.id, confirmed: true },
+        '永久删除 ' + display + ' 的玩家账号、登录身份和头像，并退出所有设备。删除后无法恢复。', true));
+      cells.push(actionRow(...controls));
     }
     return cells;
   });

@@ -37,6 +37,7 @@ export function initRealtime(server, connect) {
             request,
             handshake: { headers: request.headers, address: request.socket.remoteAddress, auth: { token, protocol: 2 } },
             get connected() { return peer.readyState === WebSocket.OPEN; },
+            disconnect() { peer.close(1000, 'Session revoked'); },
             on(event, fn) { handlers.set(event, fn); },
             emit(event, data) { send({ type: 'event', event, data }); },
           };

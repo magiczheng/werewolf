@@ -1,6 +1,6 @@
 {
   "name": "werewolf-party",
-  "version": "1.8.2",
+  "version": "1.9.0",
   "description": "网页版狼人杀平台 —— 线下聚会用：发牌、阶段流转、计时、投票与结算",
   "type": "module",
   "main": "server/index.js",
@@ -23,6 +23,7 @@
   "dependencies": {
     "express": "^4.19.2",
     "mysql2": "^3.26.0",
+    "pngjs": "^5.0.0",
     "qrcode": "^1.5.3",
     "socket.io": "^4.7.5",
     "ws": "^8.21.3"

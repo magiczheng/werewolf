@@ -14,6 +14,12 @@ const schema = [
     created_at BIGINT UNSIGNED NOT NULL,
     UNIQUE KEY wechat_identity (wechat_app_id, wechat_openid)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS user_avatars (
+    user_id INT UNSIGNED PRIMARY KEY,
+    avatar_key CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    image BLOB NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB`,
   `CREATE TABLE IF NOT EXISTS sessions (
     token CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     user_id INT UNSIGNED NOT NULL,

@@ -13,6 +13,7 @@ import {
 import { initSocket } from './socket.js';
 import { createAdminRouter } from './admin.js';
 import { openDb } from './db.js';
+import { serveAvatar } from './avatars.js';
 import { wechatLoginConfig, createWeChatCodeExchange } from './wechat.js';
 import { seedAndLog } from './seed.js';
 
@@ -75,6 +76,7 @@ app.get('/api/qr', async (req, res) => {
 });
 
 app.get('/api/version', (_req, res) => res.set('Cache-Control', 'no-store').json(release));
+app.get('/api/avatars/:key', serveAvatar(db));
 
 // 健康检查
 app.get('/api/health', async (_req, res) => {

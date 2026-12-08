@@ -277,6 +277,16 @@ export function createAdminRouter({
   };
   const operatorAction = [browserAction, requireSession, authorized('operator'), json, withReason];
 
+  router.post('/api/users/delete', browserAction, requireSession, authorized('owner'), json, withReason, handle(async (req, res) => {
+    const { id, confirmed } = req.body;
+    if (!Number.isInteger(id) || id < 1 || id > 4294967295 || confirmed !== true) {
+      return reject(res, 400, '请确认要永久删除的玩家账号');
+    }
+    const result = await runtime.deletePlayerAccount(id, audit(req, 'user_delete', id, req.adminReason));
+    if (result.error) return reject(res, result.status, result.error);
+    res.json(result);
+  }));
+
   router.post('/api/users/action', ...operatorAction, handle(async (req, res) => {
     const { id, action } = req.body;
     if (!Number.isInteger(id) || id < 1 || id > 4294967295 || !['suspend', 'restore', 'revoke'].includes(action)) {

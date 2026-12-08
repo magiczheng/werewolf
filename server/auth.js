@@ -52,13 +52,18 @@ export function createAuth(db, opts = {}) {
 
   const profile = user => ({ name: user.name, email: user.email, gameId: user.game_id, wechatLinked: !!user.wechat_openid });
 
+  async function accountProfile(connection, user) {
+    const [[avatar]] = await connection.execute('SELECT avatar_key FROM user_avatars WHERE user_id = ?', [user.id]);
+    return { ...profile(user), avatarKey: avatar?.avatar_key || null };
+  }
+
   async function issue(connection, user) {
     if (await isSuspended(connection, user.id)) return SUSPENDED;
     const token = randomBytes(32).toString('hex');
     const now = Date.now();
     await connection.execute('INSERT INTO sessions (token, user_id, created_at, last_seen) VALUES (?, ?, ?, ?)',
       [token, user.id, now, now]);
-    return { token, ...profile(user) };
+    return { token, ...await accountProfile(connection, user) };
   }
 
   const validPassword = password => typeof password === 'string' && password.length >= minPw && password.length <= 128;
@@ -113,7 +118,7 @@ export function createAuth(db, opts = {}) {
     if (!clean) return { error: '请输入昵称' };
     if (!nicknameAllowed(clean)) return { error: NICKNAME_REJECTED };
     await db.execute('UPDATE users SET name = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM user_suspensions WHERE user_id = ?)', [clean, user.id, user.id]);
-    return { name: clean, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked };
+    return { name: clean, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked, avatarKey: user.avatarKey };
   }
 
   async function linkEmail(user, mode, email, password, ip) {
@@ -140,7 +145,7 @@ export function createAuth(db, opts = {}) {
             if (error.code === 'ER_DUP_ENTRY') return TAKEN_EMAIL;
             throw error;
           }
-          return profile({ ...source, email: normalized });
+          return accountProfile(connection, { ...source, email: normalized });
         }
         const current = locked.find(row => row.id === target.id);
         if (!current || current.pass_hash !== target.pass_hash || current.email !== normalized) return BAD_LOGIN;
@@ -152,14 +157,22 @@ export function createAuth(db, opts = {}) {
         await connection.execute('UPDATE users SET wechat_app_id = ?, wechat_openid = ? WHERE id = ?',
           [source.wechat_app_id, source.wechat_openid, current.id]);
         await connection.execute('DELETE FROM sessions WHERE user_id = ?', [source.id]);
+        // Prefer the destination profile. If it has no photo, carry the chosen thumbnail across
+        // under a fresh URL so links issued by the previous account expire.
+        const [[targetAvatar]] = await connection.execute('SELECT avatar_key FROM user_avatars WHERE user_id = ?', [current.id]);
+        if (targetAvatar) await connection.execute('DELETE FROM user_avatars WHERE user_id = ?', [source.id]);
+        else await connection.execute('UPDATE user_avatars SET user_id = ?, avatar_key = ? WHERE user_id = ?',
+          [current.id, randomBytes(16).toString('hex'), source.id]);
         return issue(connection, { ...current, wechat_openid: source.wechat_openid });
       });
     }, 'link:' + user.id);
   }
 
-  async function loginWeChat(code, ip) {
+  async function loginWeChat(code, ip, nickname) {
     if (!opts.exchangeWeChatCode || !opts.wechatAppId) return { error: '微信快速登录暂未开通，请使用邮箱登录' };
     if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/.test(code)) return { error: '微信登录凭证无效，请重试' };
+    const name = sanitizeName(nickname);
+    if (name && !nicknameAllowed(name)) return { error: NICKNAME_REJECTED };
     if (ip && !checkRate('ip:' + ip)) return RATE_ERROR;
     if (wechatPending >= 12) return { error: '登录繁忙，请稍后重试' };
     wechatPending++;
@@ -172,10 +185,14 @@ export function createAuth(db, opts = {}) {
         await connection.execute(
           `INSERT INTO users (wechat_app_id, wechat_openid, name, game_id, created_at)
            VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE id = id`,
-          [opts.wechatAppId, identity.openId, '玩家' + gameId.slice(0, 6).toUpperCase(), gameId, Date.now()]);
+          [opts.wechatAppId, identity.openId, name || '玩家' + gameId.slice(0, 6).toUpperCase(), gameId, Date.now()]);
         const [[user]] = await connection.execute(
           'SELECT id, email, name, game_id, wechat_openid FROM users WHERE wechat_app_id = ? AND wechat_openid = ?',
           [opts.wechatAppId, identity.openId]);
+        if (name && user.name === '玩家' + user.game_id.slice(0, 6).toUpperCase() && !await isSuspended(connection, user.id)) {
+          await connection.execute('UPDATE users SET name = ? WHERE id = ?', [name, user.id]);
+          user.name = name;
+        }
         return issue(connection, user);
       });
     } finally { wechatPending--; }
@@ -185,8 +202,10 @@ export function createAuth(db, opts = {}) {
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return null;
     const now = Date.now();
     const [[user]] = await db.execute(
-      `SELECT users.id, email, name, game_id AS gameId, wechat_openid IS NOT NULL AS wechatLinked, last_seen FROM sessions
-       JOIN users ON users.id = sessions.user_id WHERE token = ? AND last_seen >= ?
+      `SELECT users.id, email, name, game_id AS gameId, wechat_openid IS NOT NULL AS wechatLinked,
+       avatar_key AS avatarKey, last_seen FROM sessions
+       JOIN users ON users.id = sessions.user_id LEFT JOIN user_avatars ON user_avatars.user_id = users.id
+       WHERE token = ? AND last_seen >= ?
        AND NOT EXISTS (SELECT 1 FROM user_suspensions WHERE user_id = users.id)`, [token, now - ttlMs]);
     if (now - lastPrune > 60000) {
       lastPrune = now;

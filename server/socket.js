@@ -6,6 +6,7 @@ import { Room, buildSettings } from './engine.js';
 import { ROOM_IDLE_TTL, SKIP_ROLE_REVEAL, TRUSTED_PROXIES, MAX_ROOMS } from './config.js';
 import { transaction } from './db.js';
 import { createAuth } from './auth.js';
+import { prepareAvatar, writeAvatar } from './avatars.js';
 import { nicknameAllowed, NICKNAME_REJECTED, sanitizeName } from './nickname.js';
 import { createRoomStore, serializeRoom, restoreRoom } from './roomStore.js';
 import { readOperations, recordMetrics } from './operations.js';
@@ -171,7 +172,17 @@ export async function initSocket(server, opts) {
   function attach(socket, room, pid) {
     rememberBinding(socket);
     setBinding(socket, room.code, pid);
+    room.players.get(pid).avatarKey = socket.data.user.avatarKey;
     room.setConnected(pid, true);
+  }
+  async function updateRoomAvatars(pid, key, persist) {
+    const affected = [...rooms.values()].filter(room => room.players.has(pid) && (room.players.get(pid).avatarKey || null) !== key);
+    await commitRooms(affected, () => {
+      for (const room of affected) {
+        room.players.get(pid).avatarKey = key;
+        changed(room);
+      }
+    }, persist);
   }
   async function invalidate(token) {
     const matches = [...connections].filter(socket => socket.data.token === token);
@@ -187,7 +198,7 @@ export async function initSocket(server, opts) {
       }
     }
   }
-  async function deleteAccount(user, requestingSocket) {
+  async function deleteAccount(user, requestingSocket, audit) {
     const pid = user.gameId;
     const affected = [...rooms.values()].filter(room => room.players.has(pid) || room.departedPlayers.has(pid));
     if (affected.some(room => room.gameStarted && !room.gameOver)) {
@@ -223,9 +234,10 @@ export async function initSocket(server, opts) {
         if (!room.players.size) rooms.delete(room.code);
       }
     }, async connection => {
-      // The foreign keys revoke all sessions and remove suspension records.
+      // Foreign keys also remove sessions, the thumbnail and any suspension.
       const [result] = await connection.execute('DELETE FROM users WHERE id = ? AND game_id = ?', [user.id, pid]);
       if (!result.affectedRows) throw new ClientError('账号已注销，请重新登录');
+      if (audit) await audit(connection);
     });
     for (const socket of matches) {
       socket.data.user = null;
@@ -367,7 +379,7 @@ export async function initSocket(server, opts) {
         if (AUTH_EVENTS.has(event)) {
           const ip = clientIP(socket, opts.trustedProxies || TRUSTED_PROXIES);
           let res;
-          if (event === 'loginWeChat') res = await auth.loginWeChat(payload.code, ip);
+          if (event === 'loginWeChat') res = await auth.loginWeChat(payload.code, ip, payload.nickname);
           else if (event === 'login') res = await auth.login(payload.email, payload.password, ip);
           else res = await auth.register(payload.email, payload.password, payload.name, ip);
           if (res.error) return fail(cb, res.error);
@@ -410,8 +422,18 @@ export async function initSocket(server, opts) {
             return;
           }
 
+          if (event === 'setAvatar') {
+            if (limited('avatar:' + user.gameId, 12)) return fail(cb, '头像修改过于频繁，请稍后再试');
+            const avatar = prepareAvatar(payload.pixels);
+            if (!avatar && payload.pixels !== null) return fail(cb, '头像格式无效，请重新选择');
+            const avatarKey = avatar?.key || null;
+            await updateRoomAvatars(user.gameId, avatarKey, connection => writeAvatar(connection, user.id, avatar));
+            if (cb) cb({ ok: true, avatarKey });
+            return;
+          }
+
           if (event === 'getProfile' || event === 'updateProfile' || event === 'linkEmail') {
-            let result = { name: user.name, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked };
+            let result = { name: user.name, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked, avatarKey: user.avatarKey };
             if (event === 'updateProfile') result = await auth.updateProfile(user, payload.name);
             if (event === 'linkEmail') {
               if (payload.mode === 'existing' && (roomOf(socket) || [...rooms.values()].some(room => !room.gameOver && room.players.has(user.gameId)))) {
@@ -423,6 +445,10 @@ export async function initSocket(server, opts) {
                 // Binding takes place outside active rooms, so only the session switches.
                 socket.data.token = result.token;
                 socket.data.user = null;
+                if (user.avatarKey) {
+                  await updateRoomAvatars(user.gameId, null);
+                  await updateRoomAvatars(result.gameId, result.avatarKey);
+                }
               }
             }
             if (result.error) return fail(cb, result.error);
@@ -469,6 +495,7 @@ export async function initSocket(server, opts) {
     on('deleteAccount');
     on('getProfile');
     on('updateProfile');
+    on('setAvatar');
     on('linkEmail');
     for (const [event, handler] of Object.entries(commands)) on(event, handler);
     socket.on('disconnect', () => {
@@ -540,6 +567,17 @@ export async function initSocket(server, opts) {
         }, audit);
       } catch (error) {
         if (error instanceof ClientError) return { error: error.message };
+        throw error;
+      }
+    }),
+    deletePlayerAccount: (id, audit) => ordered(async () => {
+      const [[user]] = await database.execute('SELECT id, name, game_id AS gameId FROM users WHERE id = ? AND (email IS NOT NULL OR wechat_openid IS NOT NULL)', [id]);
+      if (!user) return { status: 404, error: '玩家账号不存在' };
+      try {
+        await deleteAccount(user, null, audit);
+        return { ok: true };
+      } catch (error) {
+        if (error instanceof ClientError) return { status: 409, error: error.message };
         throw error;
       }
     }),
