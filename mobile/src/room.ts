@@ -150,7 +150,7 @@ export function useRoom() {
   function authenticate(event: 'login' | 'register', payload: { email: string; password: string; name: string }) {
     return run(async connection => saveSession(await connection.command<Session>(event, payload)));
   }
-  async function authenticateWeChat(nickname: string) {
+  async function authenticateWeChat() {
     // #ifdef MP-WEIXIN
     return run(async connection => {
       const code = await new Promise<string>((resolve, reject) => {
@@ -160,15 +160,19 @@ export function useRoom() {
           fail: () => reject(new Error('微信登录未完成，请重试')),
         });
       });
-      saveSession(await connection.command<Session>('loginWeChat', { code, nickname }));
+      saveSession(await connection.command<Session>('loginWeChat', { code }));
     });
     // #endif
   }
-  function updateProfile(name: string) {
+  function updateProfile(name: string, avatarPath?: string) {
     return run(async connection => {
-      const profile = await connection.command<AccountProfile>('updateProfile', { name });
+      const payload: { name: string; avatarPixels?: string } = { name };
+      // #ifdef MP-WEIXIN
+      if (avatarPath) payload.avatarPixels = await readAvatarPixels(avatarPath);
+      // #endif
+      const profile = await connection.command<AccountProfile>('updateProfile', payload);
       if (session.value) saveSession({ ...profile, token: session.value.token });
-      feedback.value = '昵称已保存';
+      feedback.value = avatarPath ? '头像和昵称已保存' : '昵称已保存';
     });
   }
   function linkEmail(mode: 'existing' | 'new', email: string, password: string) {

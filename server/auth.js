@@ -113,11 +113,11 @@ export function createAuth(db, opts = {}) {
     });
   }
 
-  async function updateProfile(user, name) {
+  async function updateProfile(user, name, connection = db) {
     const clean = sanitizeName(name);
     if (!clean) return { error: '请输入昵称' };
     if (!nicknameAllowed(clean)) return { error: NICKNAME_REJECTED };
-    await db.execute('UPDATE users SET name = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM user_suspensions WHERE user_id = ?)', [clean, user.id, user.id]);
+    await connection.execute('UPDATE users SET name = ? WHERE id = ? AND NOT EXISTS (SELECT 1 FROM user_suspensions WHERE user_id = ?)', [clean, user.id, user.id]);
     return { name: clean, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked, avatarKey: user.avatarKey };
   }
 

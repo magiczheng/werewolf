@@ -14,11 +14,12 @@ import type { Player } from '../../protocol';
 
 // #ifdef MP-WEIXIN
 import { useVoice } from '../../voice';
-import { submittedNickname } from '../../nickname';
+import LoginProfile from '../../components/LoginProfile.vue';
 import GuestLobby from '../../components/GuestLobby.vue';
 
 const voice = useVoice();
 const voicePanel = ref(false);
+const loginProfileOpen = ref(false);
 // #endif
 
 const { session, state, status, feedback, error, busy, pendingAction, resume, pause, authenticate, authenticateWeChat, updateProfile, setAvatar, linkEmail, enter, createRoom, action, logout, deleteAccount } = useRoom();
@@ -179,6 +180,7 @@ watch(session, (current, previous) => {
     loginOpen.value = false;
     consent.value = false;
   } else if (!current && previous) {
+    loginProfileOpen.value = false;
     loginOpen.value = false;
     accountOpen.value = false;
     guestRoom.value = false;
@@ -204,8 +206,15 @@ function closeLogin() {
   name.value = '';
   pause();
 }
-function signInWeChat(event: Event) {
-  if (allowLogin()) void authenticateWeChat(submittedNickname(event));
+async function signInWeChat() {
+  if (!allowLogin()) return;
+  loginProfileOpen.value = true;
+  if (!await authenticateWeChat()) loginProfileOpen.value = false;
+}
+function finishLoginProfile() {
+  if (busy.value) return;
+  loginProfileOpen.value = false;
+  clearNotice();
 }
 function changeVoice(event: Event) {
   voice.setEnabled((event as CustomEvent<{ value: boolean }>).detail.value);
@@ -472,13 +481,7 @@ function tapSeat(target: number) {
         <view v-if="feedback || error" aria-live="polite" class="notice" :class="{ warning: error }">{{ error || feedback }}</view>
         <!-- #ifdef MP-WEIXIN -->
         <template v-if="!emailMode">
-          <form @submit="signInWeChat">
-            <view class="field-group">
-              <text class="field-label">默认昵称（选填）</text>
-              <input name="nickname" class="field" type="nickname" aria-label="默认昵称" maxlength="12" placeholder="点此选用微信昵称" />
-              <button class="primary wechat-login" form-type="submit" :disabled="unavailable">{{ busy ? '正在登录…' : '微信快速登录' }}</button>
-            </view>
-          </form>
+          <button class="primary wechat-login" :disabled="unavailable" @tap="signInWeChat">{{ busy ? '正在登录…' : '微信快速登录' }}</button>
           <button class="quiet auth-switch" :disabled="busy" @tap="changeLoginMode">使用邮箱登录</button>
         </template>
         <!-- #endif -->
@@ -518,6 +521,12 @@ function tapSeat(target: number) {
       <!-- #endif -->
       </view>
     </template>
+
+    <!-- #ifdef MP-WEIXIN -->
+    <LoginProfile v-if="loginProfileOpen && session" :key="session.gameId" :account="session"
+      :busy="busy" :disabled="unavailable" :error="error" :save="updateProfile"
+      @done="finishLoginProfile" @clear-notice="clearNotice" />
+    <!-- #endif -->
 
     <template v-if="!state">
       <AccountSettings v-if="accountOpen && session" :account="session" :disabled="unavailable" :busy="busy"

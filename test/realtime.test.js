@@ -257,7 +257,14 @@ test('头像跟随账号与座位，同房可见，替换、移除和注销后�
   const profile = await connect(url, token, t);
   assert.equal((await profile.command('getProfile')).avatarKey, avatarKey);
   assert.match((await profile.command('setAvatar', { pixels: 'invalid' })).error, /格式/);
-  const replaced = await profile.command('setAvatar', { pixels });
+  assert.match((await profile.command('updateProfile', { name: '赌 博', avatarPixels: pixels })).error, /昵称/);
+  assert.match((await profile.command('updateProfile', { name: '春山', avatarPixels: 'invalid' })).error, /格式/);
+  assert.equal((await profile.command('getProfile')).name, '青禾');
+  assert.equal((await profile.command('getProfile')).avatarKey, avatarKey);
+  const replaced = await profile.command('updateProfile', { name: '春山', avatarPixels: pixels });
+  assert.equal(replaced.name, '春山');
+  assert.equal((await a.command('getProfile')).name, '春山');
+  assert.equal((await profile.command('updateProfile', { name: '青禾' })).avatarKey, replaced.avatarKey);
   await b.command('sync');
   assert.equal(b.state.players[2].avatarKey, replaced.avatarKey);
   assert.equal((await photo(avatarKey)).status, 404);

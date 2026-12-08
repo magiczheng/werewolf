@@ -434,7 +434,19 @@ export async function initSocket(server, opts) {
 
           if (event === 'getProfile' || event === 'updateProfile' || event === 'linkEmail') {
             let result = { name: user.name, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked, avatarKey: user.avatarKey };
-            if (event === 'updateProfile') result = await auth.updateProfile(user, payload.name);
+            if (event === 'updateProfile') {
+              if (Object.hasOwn(payload, 'avatarPixels')) {
+                if (limited('avatar:' + user.gameId, 12)) return fail(cb, '头像修改过于频繁，请稍后再试');
+                const avatar = prepareAvatar(payload.avatarPixels);
+                if (!avatar) return fail(cb, '头像格式无效，请重新选择');
+                await updateRoomAvatars(user.gameId, avatar.key, async connection => {
+                  result = await auth.updateProfile(user, payload.name, connection);
+                  if (result.error) throw new ClientError(result.error);
+                  await writeAvatar(connection, user.id, avatar);
+                  result.avatarKey = avatar.key;
+                });
+              } else result = await auth.updateProfile(user, payload.name);
+            }
             if (event === 'linkEmail') {
               if (payload.mode === 'existing' && (roomOf(socket) || [...rooms.values()].some(room => !room.gameOver && room.players.has(user.gameId)))) {
                 return fail(cb, '请退出房间，或等当前对局结束后再绑定已有邮箱');

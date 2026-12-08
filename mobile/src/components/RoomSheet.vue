@@ -1,16 +1,16 @@
 <script setup lang="ts">
-defineProps<{ title: string; compact?: boolean }>();
+defineProps<{ title: string; compact?: boolean; locked?: boolean }>();
 defineEmits<{ close: [] }>();
 </script>
 
 <template>
   <view class="sheet-overlay">
-    <view class="sheet-mask" @tap="$emit('close')" @touchmove.stop.prevent />
+    <view class="sheet-mask" @tap="!locked && $emit('close')" @touchmove.stop.prevent />
     <view class="sheet-panel" role="dialog" aria-modal="true" :aria-label="title">
       <view class="sheet-handle" aria-hidden="true" />
       <view class="sheet-header">
         <text class="sheet-title">{{ title }}</text>
-        <button class="sheet-close" @tap="$emit('close')">关闭</button>
+        <button class="sheet-close" :disabled="locked" @tap="$emit('close')">关闭</button>
       </view>
       <view v-if="compact" class="sheet-compact"><slot /></view>
       <scroll-view v-else scroll-y class="sheet-content"><slot /></scroll-view>
@@ -33,6 +33,7 @@ defineEmits<{ close: [] }>();
 }
 .sheet-compact { padding: 2px 0 0; }
 .sheet-close:active { background: var(--ww-hover); }
+.sheet-close[disabled] { background: var(--ww-raised); color: var(--ww-muted); }
 /* #ifdef H5 */
 @media (hover: hover) and (pointer: fine) { .sheet-close:hover { background: var(--ww-hover); } }
 @media (min-width: 720px) {
