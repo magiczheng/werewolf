@@ -1,7 +1,7 @@
 {
   "name": "狼人杀 · 月夜俱乐部",
   "appid": "",
-  "description": "狼人杀聚会工具，支持游客试玩、好友房间、角色分配、投票与复盘。",
+  "description": "线下狼人杀聚会助手。支持 9 至 16 人好友开房、分配角色、语音主持、放逐投票和对局复盘。游客可直接试玩投票、查看角色与玩法。",
   "versionName": "0.1.0",
   "versionCode": "1",
   "vueVersion": "3",
@@ -17,6 +17,7 @@
   },
   "mp-weixin": {
     "appid": "",
+    "sitemapLocation": "sitemap.json",
     "usingComponents": true,
     "setting": { "urlCheck": true }
   }

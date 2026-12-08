@@ -1,5 +1,5 @@
 /* Interaction and information hierarchy; preserve the moonlit palette and character art. */
-:root { --ease-out: cubic-bezier(.22, 1, .36, 1); --motion-fast: 160ms; --motion-normal: 240ms; }
+:root { --ease-out: cubic-bezier(.22, 1, .36, 1); --motion-normal: 240ms; }
 a, summary, button, input, select { -webkit-tap-highlight-color: transparent; }
 :where(a, summary, button, input, select):focus-visible { outline: 2px solid #dfc895; outline-offset: 4px; }
 .view-enter { animation: view-appear var(--motion-normal) ease-out backwards; }
@@ -572,7 +572,7 @@ body.multi-account .unified-game .game-topbar { padding-top: 8px; }
 .unified-game .game-board .activity-speaking .seat-activity { background: #e6c68337; color: #fff2cf; }
 .unified-game .game-board .activity-excluded .seat-activity { font-size: 9px; }
 .unified-game .stage-enter .stage-emblem { animation: stage-arrive 210ms ease-out both; }
-.game-sheet-mask.sheet-enter .game-sheet { animation: sheet-arrive 170ms ease-out both; }
+.game-sheet-mask.sheet-enter .game-sheet { animation: sheet-arrive var(--motion-enter) var(--ease-out) both; }
 @keyframes stage-arrive {
   from { opacity: .45; transform: scale(.9); }
   to { opacity: 1; transform: scale(1); }

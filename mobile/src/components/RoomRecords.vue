@@ -35,14 +35,14 @@ const rounds = computed(() => [...props.room.voteHistory].reverse().map(round =>
 
 <style scoped>
 .record-stack { display: flex; flex-direction: column; gap: 10px; padding-bottom: 7px; }
-.round { padding: 10px; border: 1px solid #a9935c45; border-radius: 12px; background: #192d23; }
-.round-title { display: block; font-size: 13px; font-weight: 700; color: #efdbad; margin-bottom: 5px; }
-.group { display: grid; grid-template-columns: minmax(0, 1fr) 14px minmax(44px, .48fr) auto; gap: 6px; align-items: center; padding: 9px 0; border-top: 1px solid #a9935c33; font-size: 13px; line-height: 1.4; }
+.round { padding: var(--ww-space-3); border: 1px solid var(--ww-divider); border-radius: var(--ww-radius); background: var(--ww-field); }
+.round-title { display: block; font-size: 13px; font-weight: 700; color: var(--ww-ink); margin-bottom: 5px; }
+.group { display: grid; grid-template-columns: minmax(0, 1fr) 14px minmax(44px, .48fr) auto; gap: 6px; align-items: center; padding: 9px 0; border-top: 1px solid var(--ww-divider); font-size: 13px; line-height: 1.5; }
 .total { white-space: nowrap; font-size: 12px; }
 .arrow { text-align: center; }
 .voters, .target { overflow-wrap: anywhere; word-break: break-word; }
-.arrow, .total { color: #e1c17c; }
+.arrow, .total { color: var(--ww-accent); }
 .target { font-weight: 700; }
-.empty-record, .timeline { display: block; font-size: 13px; color: #b6c4b3; line-height: 1.55; padding: 6px 0; }
-.timeline + .timeline { border-top: 1px solid #a9935c33; }
+.empty-record, .timeline { display: block; font-size: 13px; color: var(--ww-muted); line-height: 1.55; padding: 6px 0; }
+.timeline + .timeline { border-top: 1px solid var(--ww-divider); }
 </style>

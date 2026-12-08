@@ -35,38 +35,53 @@ defineEmits<{ choose: [seat: number] }>();
 </template>
 
 <style scoped>
-.felt { box-sizing: border-box; position: relative; padding: 11px; border: 3px double #9d8050; border-radius: 31px; background: #15332a; background-image: repeating-linear-gradient(131deg, #ffffff06 0 1px, transparent 1px 4px), radial-gradient(ellipse at 50% 30%, #2a5140, #11251e 88%); box-shadow: inset 0 0 0 3px #13221a, inset 0 8px 24px #071810b3, 0 12px 25px #0003; }
-.felt.night { border-color: #716a4b; background-color: #152728; background-image: repeating-linear-gradient(131deg, #ffffff05 0 1px, transparent 1px 4px), radial-gradient(ellipse at 50% 30%, #29453f, #122323 88%); }
-.felt::before { content: ''; position: absolute; inset: 5px; border: 1px dashed #c9ac6d47; border-radius: 23px; pointer-events: none; }
-.seat-grid { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 4px; }
+.felt {
+  box-sizing: border-box;
+  position: relative;
+  padding: var(--ww-space-2);
+  border: 1px solid var(--ww-divider);
+  border-radius: var(--ww-radius);
+  background: linear-gradient(150deg, #1e352b, #14251f);
+}
+.felt.night { border-color: #31524a; background: linear-gradient(150deg, #1b342f, #142621); }
+.seat-grid { position: relative; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; gap: 5px; }
 .dense .seat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.seat { display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; min-width: 0; width: 100%; min-height: 74px; line-height: 1.2; margin: 0; padding: 5px 2px 4px; border: 1px solid transparent; border-radius: 12px; background: transparent; color: #f5e8c8; gap: 3px; }
-.seat.tappable { border-color: #dbbc7538; background: #10221d55; }
-.seat.own { border-color: #dfbf7d75; background: #ba985421; }
-.seat.selected, .seat.speaking { border-color: #e2bf74; background: #38462c; }
+.seat { display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; min-width: 0; width: 100%; min-height: 74px; line-height: 1.2; margin: 0; padding: 5px 2px 4px; border: 1px solid #bcd7c61e; border-radius: var(--ww-radius-sm); background: #bcd7c609; color: var(--ww-ink); gap: 3px; }
+.seat.tappable { border-color: #bfa5748c; }
+.seat.own { border-color: #e2c89973; background: #e2c89912; }
+.seat.selected, .seat.speaking { border-color: var(--ww-accent); background: #e2c89920; }
 .speaking .token { box-shadow: 0 0 0 2px #e2bf7452; }
-.done .marker { color: #caefd5; border-color: #73aa88; }
-.empty .marker { color: #f2d791; }
+.done .marker { color: var(--ww-good); border-color: #80b099; }
+.empty .marker { color: var(--ww-accent); }
 .seat.out { opacity: .65; }
-.token { position: relative; width: 34px; height: 34px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; color: #f0dfb5; border: 1px solid #d7b76e80; background: radial-gradient(circle at 50% 10%, #405141, #1c3128 85%); }
-.placing .token { box-shadow: 0 0 0 2px #d5b779; }
-.own .token { color: #271e10; border-color: #f4d797; background: radial-gradient(circle at 50% 25%, #efd99f, #bd9551 85%); outline: 1px solid #d5b779; outline-offset: 2px; }
-.empty .token { border-style: dashed; }
+.token { position: relative; width: 34px; height: 34px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; color: var(--ww-ink); border: 1px solid #71877b; background: var(--ww-active); }
+.placing .token { box-shadow: 0 0 0 2px var(--ww-accent); }
+.own .token { color: var(--ww-on-accent); border-color: var(--ww-accent); background: var(--ww-accent); }
+.empty .token { border-style: dashed; background: var(--ww-surface); }
 .pending .token { border-color: #dbbd7f; }
 .done .token { border-color: #86bf9b; }
-.number { position: relative; z-index: 1; font-family: Georgia, serif; font-size: 19px; font-weight: 700; line-height: 1; }
-.marker { position: absolute; z-index: 2; right: -7px; top: -3px; min-width: 14px; height: 14px; padding: 0 1px; text-align: center; line-height: 14px; border: 1px solid #b49256; border-radius: 9px; background: #273c2b; color: #f2db9e; font-size: 9px; }
+.number { position: relative; z-index: 1; font-variant-numeric: tabular-nums; font-size: 18px; font-weight: 720; line-height: 1; }
+.marker { position: absolute; z-index: 2; right: -8px; top: -3px; min-width: 14px; height: 14px; padding: 0 1px; text-align: center; line-height: 14px; border: 1px solid #b49256; border-radius: 9px; background: #273c2b; color: #f2db9e; font-size: 9px; }
 .result-art { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 50%; }
 .result-art + .number { color: #fff4d6; text-shadow: 0 1px 3px #000, 0 1px 4px #000; }
 .name, .status { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.name { color: #f5e8c8; font-size: 12px; font-weight: 600; }
-.status { min-height: 12px; color: #c2cfbb; font-size: 10px; line-height: 12px; }
-.empty .name, .pending .status { color: #dfc796; }
-.done .status { color: #a5d9b9; }
+.name { color: var(--ww-ink); font-size: 12px; font-weight: 600; }
+.status { min-height: 12px; color: var(--ww-muted); font-size: 10px; line-height: 12px; }
+.empty .name, .pending .status { color: var(--ww-accent); }
+.done .status { color: var(--ww-good); }
 .speaking .status { color: #f8dc99; }
 .dense .seat { min-height: 66px; }
 .dense .token { width: 28px; height: 28px; }
 .dense .number { font-size: 16px; }
+.dense .marker { right: -11px; top: -4px; min-width: 12px; height: 12px; padding: 0; line-height: 12px; font-size: 8px; }
+.felt.night .seat.tappable { border-color: #91baaf9e; }
+.felt.night .seat.tappable.selected { border-color: #abd4c8; background: #abd4c827; }
+.seat.tappable[aria-disabled="false"]:active { background: #e2c89928; }
+/* #ifdef H5 */
+@media (hover: hover) and (pointer: fine) {
+  .seat.tappable[aria-disabled="false"]:hover { border-color: var(--ww-accent); background: #e2c89920; }
+}
+/* #endif */
 @media (min-width: 375px) and (min-height: 680px) {
   .felt { padding: 13px; }
   .lobby .seat { min-height: 84px; }

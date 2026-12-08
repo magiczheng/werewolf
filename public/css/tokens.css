@@ -1,47 +1,53 @@
-/* 设计令牌：月夜俱乐部 · 森林绿与暖金
-   全部颜色/圆角/层级集中在此，style.css 只消费不定义。 */
+/* 月夜俱乐部的基础色、间距与交互变量。 */
 
 :root {
   /* ---------- 底色 ---------- */
-  --bg: #101c19;
-  --bg-deep: #0b1512;
-  --bg-raise: #1b2b25;
+  color-scheme: dark;
+  --bg: #101a17;
+  --bg-deep: #0d1714;
+  --bg-raise: #182822;
+  --surface: #1a2b25;
+  --surface-hover: #253b32;
+  --surface-active: #2a4036;
+  --line: #394e44;
+  --line-soft: #2d4138;
 
   /* ---------- 文字 ---------- */
-  --ink: #f1eee4;
-  --ink-2: #bec7bc;
-  --ink-3: #8f9f93;
+  --ink: #f4f0e6;
+  --ink-2: #c2cec4;
+  --ink-3: #9caf9f;
 
   /* ---------- 强调 ---------- */
-  --accent: #c9ad73;
-  --accent-2: #dfc895;
-  --grad: linear-gradient(120deg, #d8be87 0%, #c4a469 100%);
+  --accent: #e2c899;
+  --accent-2: #f0d9af;
+  --on-accent: #242117;
+  --grad: var(--accent);
   --grad-soft: linear-gradient(135deg, rgba(201, 173, 115, .22), rgba(223, 200, 149, .16));
 
   /* ---------- 语义色 ---------- */
-  --good: #9bc5a1;
-  --wolf: #db8b80;
-  --gold: #dfc28a;
+  --good: #a9d9bd;
+  --wolf: #e8a69a;
+  --gold: var(--accent);
   --warn: #ddb879;
 
   /* ---------- 玻璃 ---------- */
   --glass-bg: rgba(255, 255, 255, .045);
   --glass-bg-2: rgba(255, 255, 255, .075);
   --glass-bg-3: rgba(255, 255, 255, .11);
-  --glass-brd: rgba(255, 255, 255, .10);
-  --glass-brd-2: rgba(255, 255, 255, .16);
+  --glass-brd: var(--line-soft);
+  --glass-brd-2: var(--line);
   --glass-blur: 12px;
   --glass-lip: inset 0 1px 0 rgba(255, 255, 255, .10);
 
   /* ---------- 圆角 ---------- */
-  --r-sm: 8px;
+  --r-sm: 9px;
   --r: 14px;
   --r-lg: 20px;
   --r-pill: 999px;
 
   /* ---------- 阴影 ---------- */
-  --shadow: 0 10px 34px rgba(0, 0, 0, .42);
-  --shadow-lg: 0 18px 50px rgba(0, 0, 0, .55);
+  --shadow: 0 8px 24px #050d0b30;
+  --shadow-lg: 0 22px 56px #050d0b66;
   --glow-accent: 0 4px 18px rgba(0, 0, 0, .14);
   --glow-wolf: 0 6px 30px rgba(219, 139, 128, .30);
   --glow-good: 0 6px 30px rgba(155, 197, 161, .22);
@@ -53,6 +59,8 @@
   --sp-4: 16px;
   --sp-5: 22px;
   --sp-6: 30px;
+  --motion-fast: 150ms;
+  --motion-enter: 200ms;
 
   /* ---------- 排版 ---------- */
   /* 不加载任何 Web 字体：中文字体文件动辄数 MB，与「零依赖、可离线」冲突。

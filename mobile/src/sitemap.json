@@ -1,0 +1,7 @@
+{
+  "rules": [
+    { "action": "allow", "page": "pages/room/index", "params": [], "matching": "exact" },
+    { "action": "allow", "page": "pages/guide/index", "params": ["topic"], "matching": "exact" },
+    { "action": "disallow", "page": "*" }
+  ]
+}

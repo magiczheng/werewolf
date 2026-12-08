@@ -54,8 +54,8 @@ onLoad(options => {
 </template>
 
 <style scoped>
-.legal { box-sizing: border-box; padding: 4px 22px calc(22px + env(safe-area-inset-bottom)); background: #101d18; color: #d1dbcf; }
-.section { display: flex; flex-direction: column; gap: 10px; padding: 18px 0; border-bottom: 1px solid #ad925435; font-size: 15px; line-height: 1.72; }
+.legal { box-sizing: border-box; max-width: 620px; margin: 0 auto; padding: 4px 22px calc(22px + env(safe-area-inset-bottom)); color: var(--ww-muted); }
+.section { display: flex; flex-direction: column; gap: 10px; padding: 18px 0; border-bottom: 1px solid var(--ww-divider); font-size: 15px; line-height: 1.72; }
 .section:last-child { border-bottom: 0; }
-.heading { color: #f1dfb7; font-size: 17px; font-weight: 650; }
+.heading { color: var(--ww-ink); font-size: 17px; font-weight: 650; }
 </style>

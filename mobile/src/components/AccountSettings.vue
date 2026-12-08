@@ -162,38 +162,47 @@ async function submitEmail() {
 
 <style scoped>
 .email-consent { display: flex; align-items: center; gap: 6px; min-height: 44px; color: #c4d2c1; font-size: 13px; }
-.account-footer { border-top: 1px solid #ad925449; }
+.account-footer { border-top: 1px solid var(--ww-divider); }
 .footer-links { display: flex; justify-content: center; gap: 14px; }
 .footer-links button { margin: 0; background: transparent; color: #d9c79c; font-size: 13px; line-height: 44px; padding: 0 8px; }
 .footer-links button::after { border: 0; }
 .account-actions button { color: #c5cdbc; }
-.account-actions button:last-child { color: #e7b2a6; }
+.account-actions button:last-child { color: var(--ww-danger); }
 .account-screen { display: grid; gap: 12px; padding-top: 12px; }
 .account-titlebar, .section-row, .linked-email { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.account-title { color: #f2dfb2; font-size: 26px; font-weight: 750; letter-spacing: .03em; }
-.account-hero { display: flex; align-items: center; gap: 13px; padding: 15px 16px; border-radius: 16px; border: 1px solid #b4995e75; background: linear-gradient(115deg, #2c3d29, #15281f 80%); }
+.account-title { color: var(--ww-ink); font-size: 26px; font-weight: 750; letter-spacing: .03em; }
+.account-hero { display: flex; align-items: center; gap: 13px; padding: 15px 16px; border-radius: var(--ww-radius-lg); border: 1px solid var(--ww-line); background: linear-gradient(115deg, #243c32, var(--ww-surface)); }
 .account-mark { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border: 1px solid #e2c27b; border-radius: 50%; color: #211b10; background: #e5c883; font-size: 19px; font-weight: 750; }
 .account-hero.compact { padding-block: 9px; }
 .account-hero.compact .account-mark { width: 36px; height: 36px; font-size: 16px; }
 .account-person, .account-card, .account-field, .account-fields { min-width: 0; display: grid; gap: 9px; }
 .account-person { gap: 2px; }
-.player-name { color: #f6e6bf; font-size: 16px; font-weight: 720; overflow-wrap: anywhere; }
+.player-name { color: var(--ww-ink); font-size: 16px; font-weight: 720; overflow-wrap: anywhere; }
 .meta { color: #bac7b4; font-size: 12px; line-height: 1.5; }
-.account-card { padding: 13px; border-radius: 14px; border: 1px solid #a98b535c; background: #17281f; }
-.section-title { color: #f0deb5; font-size: 15px; font-weight: 680; }
+.account-card { padding: 13px; border-radius: var(--ww-radius); border: 1px solid var(--ww-divider); background: var(--ww-surface); }
+.section-title { color: var(--ww-ink); font-size: 15px; font-weight: 680; }
 .name-form, .link-choices { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .link-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.account-input { min-width: 0; height: 44px; padding: 0 11px; border: 1px solid #687764; background: #101d18; color: #f7e8c7; border-radius: 9px; font-size: 15px; }
+.account-input { min-width: 0; height: 44px; padding: 0 11px; border: 1px solid var(--ww-input-line); background: var(--ww-field); color: var(--ww-ink); border-radius: var(--ww-radius-sm); font-size: 15px; }
 .account-field { color: #dbd8bf; font-size: 12px; gap: 5px; }
-.gold, .outline { margin: 0; min-height: 44px; line-height: 42px; border: 1px solid #a68e5b84; border-radius: 9px; font-size: 13px; font-weight: 650; padding: 0 10px; }
-.gold { color: #261e11; background: linear-gradient(#eed298, #d9b979); border-color: #e7c482; }
-.outline { color: #edd9ad; background: #23352a; }
+.gold, .outline { margin: 0; min-height: 44px; line-height: 42px; border: 1px solid var(--ww-line); border-radius: var(--ww-radius-sm); font-size: 13px; font-weight: 650; padding: 0 10px; }
+.gold { color: var(--ww-on-accent); background: var(--ww-accent); border-color: transparent; }
+.outline { color: var(--ww-ink); background: var(--ww-raised); }
 .back { min-width: 64px; }
 .save-name { min-width: 68px; }
 button[disabled] { background: #29362c; color: #b1b6a2; border-color: #7a80645c; }
 .linked-email { align-items: baseline; font-size: 14px; }
 .email-value { overflow-wrap: anywhere; color: #e9dab6; }
 .linked-tag { color: #bedec8; font-size: 12px; white-space: nowrap; }
-.account-notice { padding: 9px 11px; border-radius: 9px; background: #203a2c; color: #d2e9d4; font-size: 13px; }
+.account-notice { padding: 9px 11px; border-radius: var(--ww-radius-sm); background: #203a2c; color: #d2e9d4; font-size: 13px; }
 .account-notice.warning { color: #ffe3bd; background: #382d1f; }
+.account-input:focus { border-color: var(--ww-accent); }
+.gold:not([disabled]):active { background: var(--ww-accent-hover); }
+.outline:not([disabled]):active { background: var(--ww-hover); }
+/* #ifdef H5 */
+@media (hover: hover) and (pointer: fine) {
+  .gold:not([disabled]):hover { background: var(--ww-accent-hover); }
+  .outline:not([disabled]):hover { background: var(--ww-hover); border-color: var(--ww-input-line); }
+}
+/* #endif */
 </style>

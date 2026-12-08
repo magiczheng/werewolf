@@ -20,7 +20,7 @@ interface Cue {
 }
 
 export function useVoice() {
-  const enabled = ref(false);
+  const enabled = ref(true);
   const testing = ref(false);
   const message = ref('');
   let foreground = false;
@@ -35,7 +35,7 @@ export function useVoice() {
   const cached = new Map<string, string>();
 
   // #ifdef MP-WEIXIN
-  try { enabled.value = uni.getStorageSync(preferenceKey) === true; } catch { /* In-memory preference. */ }
+  try { enabled.value = uni.getStorageSync(preferenceKey) !== false; } catch { /* Keep the default. */ }
   // #endif
 
   function disposeClip() {
