@@ -15,6 +15,7 @@ import { createAdminRouter } from './admin.js';
 import { openDb } from './db.js';
 import { serveAvatar } from './avatars.js';
 import { wechatLoginConfig, createWeChatCodeExchange } from './wechat.js';
+import { createResendSender, resendConfig } from './email.js';
 import { seedAndLog } from './seed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -23,6 +24,7 @@ const INDEX_HTML = path.join(__dirname, '../public/index.html');
 const app = express();
 const server = http.createServer(app);
 const wechat = wechatLoginConfig();
+const resend = resendConfig();
 const db = await openDb();
 
 // 测试账号列表：只在种子开启时下发给前端，供登录页做「一键切账号」。
@@ -44,6 +46,7 @@ window.__WW_VERSION__=${JSON.stringify(release)};
 window.__WW_MULTI__=${MULTI_ACCOUNT ? 'true' : 'false'};
 window.__WW_SKIP_REVEAL__=${SKIP_ROLE_REVEAL ? 'true' : 'false'};
 window.__WW_TEST_LOGIN__=${testLogin ? JSON.stringify(testLogin) : 'null'};
+window.__WW_EMAIL_VERIFICATION__=${!!resend};
 </script>
 </head>`);
 app.get('/', (_req, res) => {
@@ -87,6 +90,14 @@ app.get('/api/health', async (_req, res) => {
 const runtime = await initSocket(server, { db, auth: {
   wechatAppId: wechat?.appId,
   exchangeWeChatCode: createWeChatCodeExchange(wechat),
+  email: resend && {
+    apiKey: resend.apiKey,
+    send: createResendSender(resend),
+    reportFailure: error => console.error(JSON.stringify({
+      level: 'error', event: 'email_send_failed',
+      reason: /^Resend HTTP \d{3}$/.test(error.message) ? error.message : error.code || error.name,
+    })),
+  },
 } });
 
 app.get('/api/operations', (_req, res) => res.set('Cache-Control', 'no-store').json(runtime.getOperations()));

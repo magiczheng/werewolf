@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import type { Session } from '../protocol';
 import { avatarUrl } from '../server';
 import PlayerPortrait from './PlayerPortrait.vue';
+import EmailCodeField from './EmailCodeField.vue';
 import { submittedNickname } from '../nickname';
 
 type LinkMode = 'existing' | 'new';
@@ -14,7 +15,13 @@ const props = defineProps<{
   feedback: string;
   update: (name: string) => Promise<boolean>;
   setAvatar: (path: string | null) => Promise<boolean>;
-  link: (mode: LinkMode, email: string, password: string) => Promise<boolean>;
+  link: (mode: LinkMode, email: string, password: string, code?: string) => Promise<boolean>;
+  emailVerification: boolean;
+  passwordChange: boolean;
+  sendingCode: boolean;
+  requestCode: (purpose: 'link' | 'verify', email?: string) => Promise<boolean>;
+  verify: (code: string) => Promise<boolean>;
+  changePassword: (currentPassword: string, password: string) => Promise<boolean>;
 }>();
 const emit = defineEmits<{ close: []; logout: []; clearNotice: []; delete: []; policy: [kind: 'privacy' | 'terms'] }>();
 const nickname = ref(props.account.name);
@@ -22,9 +29,14 @@ const mode = ref<LinkMode | null>(null);
 const email = ref('');
 const password = ref('');
 const confirmPassword = ref('');
+const emailCode = ref('');
+const security = ref<'verify' | 'password' | null>(null);
+const currentPassword = ref('');
+const nextPassword = ref('');
+const confirmNextPassword = ref('');
 const emailConsent = ref(false);
 const localError = ref('');
-const action = ref<'name' | 'email' | 'avatar' | ''>('');
+const action = ref<'name' | 'email' | 'avatar' | 'verify' | 'password' | ''>('');
 const preview = ref('');
 const changed = computed(() => nickname.value.trim() !== props.account.name);
 const mark = computed(() => /^玩家[A-F0-9]{6}$/.test(props.account.name) ? '☾' : Array.from(props.account.name)[0] || '☾');
@@ -67,6 +79,7 @@ function choose(value: LinkMode | null) {
   preview.value = '';
   password.value = '';
   confirmPassword.value = '';
+  emailCode.value = '';
   emailConsent.value = false;
   localError.value = '';
   emit('clearNotice');
@@ -85,17 +98,60 @@ async function submitEmail() {
   localError.value = '';
   if (!email.value.trim() || !password.value) { localError.value = '请填写邮箱和密码'; return; }
   if (!emailConsent.value) { localError.value = '请确认同意将邮箱用于登录与账号绑定'; return; }
+  if (props.emailVerification && !/^\d{6}$/.test(emailCode.value)) { localError.value = '请输入 6 位邮箱验证码'; return; }
   if (mode.value === 'new' && password.value !== confirmPassword.value) {
     localError.value = '两次密码不一致';
     return;
   }
   action.value = 'email';
   try {
-    if (await props.link(mode.value, email.value.trim(), password.value)) {
+    if (await props.link(mode.value, email.value.trim(), password.value, emailCode.value)) {
       mode.value = null;
       email.value = '';
       password.value = '';
       confirmPassword.value = '';
+      emailCode.value = '';
+    }
+  } finally { action.value = ''; }
+}
+async function requestLinkCode() {
+  localError.value = '';
+  emit('clearNotice');
+  if (!email.value.trim()) { localError.value = '请输入邮箱地址'; return false; }
+  if (!emailConsent.value) { localError.value = '请确认同意将邮箱用于登录与账号绑定'; return false; }
+  return props.requestCode('link', email.value.trim());
+}
+function chooseSecurity(panel: typeof security.value) {
+  security.value = panel;
+  currentPassword.value = '';
+  nextPassword.value = '';
+  confirmNextPassword.value = '';
+  emailCode.value = '';
+  localError.value = '';
+  emit('clearNotice');
+}
+async function submitVerification() {
+  if (props.disabled) return;
+  localError.value = '';
+  if (!/^\d{6}$/.test(emailCode.value)) { localError.value = '请输入 6 位邮箱验证码'; return; }
+  action.value = 'verify';
+  try {
+    if (await props.verify(emailCode.value)) {
+      security.value = null;
+      emailCode.value = '';
+    }
+  } finally { action.value = ''; }
+}
+async function submitPassword() {
+  if (props.disabled) return;
+  localError.value = '';
+  if (!currentPassword.value || !nextPassword.value) { localError.value = '请输入当前密码和新密码'; return; }
+  if (nextPassword.value !== confirmNextPassword.value) { localError.value = '两次密码不一致'; return; }
+  action.value = 'password';
+  try {
+    if (await props.changePassword(currentPassword.value, nextPassword.value)) {
+      security.value = null;
+      currentPassword.value = nextPassword.value = confirmNextPassword.value = '';
     }
   } finally { action.value = ''; }
 }
@@ -167,7 +223,8 @@ async function submitEmail() {
     <view class="account-card">
       <text class="section-title">{{ mode ? mode === 'existing' ? '绑定已有邮箱' : '新建邮箱登录' : '邮箱登录' }}</text>
       <view v-if="account.email" class="linked-email">
-        <text class="email-value">{{ account.email }}</text><text class="linked-tag">已开通</text>
+        <text class="email-value">{{ account.email }}</text>
+        <text class="linked-tag">{{ emailVerification ? account.emailVerified ? '已验证' : '待验证' : '已开通' }}</text>
       </view>
       <template v-else-if="!mode">
         <text class="meta">绑定后也可以用邮箱登录网页端。</text>
@@ -198,9 +255,44 @@ async function submitEmail() {
         <checkbox-group @change="emailConsent = $event.detail.value.includes('accepted')">
           <label class="email-consent"><checkbox value="accepted" :checked="emailConsent" color="#96723d" />同意将邮箱用于账号验证与登录</label>
         </checkbox-group>
+        <EmailCodeField v-if="emailVerification" v-model="emailCode" :disabled="disabled" :sending="sendingCode" :request="requestLinkCode" />
         <view class="link-choices">
           <button class="outline" :disabled="busy" @tap="choose(null)">取消</button>
           <button class="gold" :disabled="disabled" @tap="submitEmail">{{ action === 'email' ? '正在提交…' : mode === 'existing' ? '验证并绑定' : '开通邮箱登录' }}</button>
+        </view>
+      </template>
+    </view>
+
+    <view v-if="account.email && (emailVerification || passwordChange)" class="account-card">
+      <text class="section-title">账号安全</text>
+      <text v-if="emailVerification && !account.emailVerified" class="meta">验证邮箱后，可用验证码找回密码。</text>
+      <view v-if="!security" class="link-choices">
+        <button v-if="emailVerification && !account.emailVerified" class="outline" :disabled="disabled" @tap="chooseSecurity('verify')">验证邮箱</button>
+        <button v-if="passwordChange" class="outline" :disabled="disabled" @tap="chooseSecurity('password')">修改密码</button>
+      </view>
+      <template v-else-if="security === 'verify'">
+        <EmailCodeField v-model="emailCode" :disabled="disabled" :sending="sendingCode" :request="() => requestCode('verify')" />
+        <view class="link-choices">
+          <button class="outline" :disabled="busy" @tap="chooseSecurity(null)">取消</button>
+          <button class="gold" :disabled="disabled" @tap="submitVerification">{{ action === 'verify' ? '正在验证…' : '确认验证' }}</button>
+        </view>
+      </template>
+      <template v-else>
+        <view class="account-field">
+          <text>当前密码</text>
+          <input v-model="currentPassword" class="account-input" aria-label="当前密码" password maxlength="128" :disabled="busy" confirm-type="next" />
+        </view>
+        <view class="account-field">
+          <text>新密码</text>
+          <input v-model="nextPassword" class="account-input" aria-label="新密码" password maxlength="128" :disabled="busy" placeholder="至少 6 位" confirm-type="next" />
+        </view>
+        <view class="account-field">
+          <text>确认新密码</text>
+          <input v-model="confirmNextPassword" class="account-input" aria-label="确认新密码" password maxlength="128" :disabled="busy" confirm-type="done" @confirm="submitPassword" />
+        </view>
+        <view class="link-choices">
+          <button class="outline" :disabled="busy" @tap="chooseSecurity(null)">取消</button>
+          <button class="gold" :disabled="disabled" @tap="submitPassword">{{ action === 'password' ? '正在保存…' : '保存新密码' }}</button>
         </view>
       </template>
     </view>

@@ -189,8 +189,8 @@ export const net = {
   },
 
   /** 注册新账号。成功后本连接即登录，并把会话持久化到本地。 */
-  async register(email, password, name) {
-    const res = await this.emit('register', { email, password, name });
+  async register(email, password, name, code) {
+    const res = await this.emit('register', { email, password, name, code });
     saveSession(res);
     return res;
   },

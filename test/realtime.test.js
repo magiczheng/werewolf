@@ -56,6 +56,48 @@ async function connect(url, token, t) {
   };
 }
 
+test('小程序邮箱注册和改密生效，网页找回密码会结束小程序会话', { timeout: 8000 }, async t => {
+  const fixture = await createTestDb();
+  const server = createServer();
+  let registerCode;
+  let resetSent;
+  const resetCode = new Promise(resolve => { resetSent = resolve; });
+  const runtime = await initSocket(server, {
+    db: fixture.db, logger: false,
+    auth: { email: {
+      apiKey: 'fake-resend-key',
+      async send({ purpose, code }) {
+        if (purpose === 'register') registerCode = code;
+        if (purpose === 'reset') resetSent(code);
+      },
+    } },
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = '127.0.0.1:' + server.address().port;
+  const web = io('http://' + address, { reconnection: false });
+  t.after(async () => { web.close(); await runtime.close(); await fixture.close(); });
+  await once(web, 'connect');
+  const callWeb = (event, payload = {}) => web.timeout(1000).emitWithAck(event, payload);
+  const mobile = await connect('ws://' + address + '/realtime/v1', null, t);
+  const email = 'mobile@example.test';
+  const password = 'test-password';
+  assert.equal((await mobile.command('getAuthOptions')).emailVerification, true);
+  assert.equal((await mobile.command('requestEmailCode', { email, purpose: 'register' })).ok, true);
+  const profile = await mobile.command('register', { email, password, code: registerCode });
+  assert.equal(profile.emailVerified, true);
+  assert.ok((await callWeb('login', { email, password })).token);
+  const expired = once(web, 'sessionExpired');
+  assert.equal((await mobile.command('changePassword', { currentPassword: password, password: 'changed-password' })).ok, true);
+  await expired;
+  assert.equal((await mobile.command('getProfile')).emailVerified, true);
+  assert.match((await callWeb('getProfile')).error, /登录/);
+  assert.equal((await callWeb('requestEmailCode', { email, purpose: 'reset' })).ok, true);
+  assert.equal((await callWeb('resetPassword', { email, code: await resetCode, password: 'reset-password' })).ok, true);
+  assert.match((await mobile.command('getProfile')).error, /登录/);
+  await mobile.close();
+});
+
 test('网页和新客户端同房；掉线恢复座位，已跨阶段的投票仍可查回执', { timeout: 8000 }, async t => {
   const fixture = await createTestDb();
   const server = createServer();

@@ -3,6 +3,7 @@ import { el, toast, clearDraft, getDraft, setPending } from '../ui.js';
 import { net, session, setPlayerName, playerName, store } from '../net.js';
 import { buildSettingsForm } from '../components/settingsForm.js';
 import { atmosphere, versionBadge } from '../components/atmosphere.js';
+import { accountSecurity } from '../components/accountSecurity.js';
 import { DEFAULT_BOARDS, DEFAULT_RULES, DEFAULT_PLAYER_COUNT } from '../constants.js';
 
 let accountOpen = false;
@@ -53,6 +54,7 @@ export function renderHome(root, { onLogout }) {
           form,
           el('div', { class: 'field account-settings-email' }, [el('span', { class: 'hint' }, '登录邮箱'), el('p', {}, acct.email)]),
         ]),
+        accountSecurity(),
         el('button', { class: 'link-btn account-logout', type: 'button', click: () => { if (!busy) return onLogout(); } }, '退出登录'),
       ]),
     ]));

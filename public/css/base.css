@@ -326,8 +326,17 @@ select.input { appearance: none; background-image: none; cursor: pointer; }
 .account-entry { flex: none; min-height: 44px; }
 .account-bar .account-title { margin: 0; text-align: start; }
 .account-settings .hint { margin: 0; }
+.account-settings form[hidden] { display: none; }
 .account-settings-email { border-top: 1px solid var(--glass-brd); padding-top: 12px; overflow-wrap: anywhere; }
 .account-settings-email p { margin: 0; }
+.auth-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--sp-2); width: 100%; }
+.email-code-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: var(--sp-2); }
+.email-code-row .input { min-width: 0; }
+.email-code-row button { white-space: nowrap; }
+.email-feedback { margin: 0; }
+.security-heading { margin: 0; font-size: 16px; }
+.account-password summary { min-height: 44px; display: list-item; color: var(--ink); line-height: 44px; cursor: pointer; }
+.account-password[open] summary { margin-bottom: var(--sp-2); }
 .account-logout { align-self: center; min-height: 44px; }
 
 /* ---------- 开关 ---------- */

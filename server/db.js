@@ -20,6 +20,20 @@ const schema = [
     image BLOB NOT NULL,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   ) ENGINE=InnoDB`,
+  `CREATE TABLE IF NOT EXISTS verified_emails (
+    user_id INT UNSIGNED PRIMARY KEY,
+    email VARCHAR(254) COLLATE utf8mb4_0900_bin NOT NULL,
+    verified_at BIGINT UNSIGNED NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE IF NOT EXISTS email_challenges (
+    challenge_key BINARY(32) PRIMARY KEY,
+    code_digest BINARY(32),
+    nonce BINARY(16) NOT NULL,
+    sent_at BIGINT UNSIGNED NOT NULL,
+    failures TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    INDEX (sent_at)
+  ) ENGINE=InnoDB`,
   `CREATE TABLE IF NOT EXISTS sessions (
     token CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
     user_id INT UNSIGNED NOT NULL,

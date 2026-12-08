@@ -1,5 +1,6 @@
 export interface AccountProfile {
   email: string | null;
+  emailVerified?: boolean;
   name: string;
   gameId: string;
   wechatLinked?: boolean;

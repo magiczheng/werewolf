@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { onHide, onLoad, onShareAppMessage, onShow, onUnload } from '@dcloudio/uni-app';
 import AccountSettings from '../../components/AccountSettings.vue';
+import EmailCodeField from '../../components/EmailCodeField.vue';
 import RoomSetup from '../../components/RoomSetup.vue';
 import SeatTable from '../../components/SeatTable.vue';
 import RoomSheet from '../../components/RoomSheet.vue';
@@ -22,14 +23,21 @@ const voicePanel = ref(false);
 const loginProfileOpen = ref(false);
 // #endif
 
-const { session, state, status, feedback, error, busy, pendingAction, resume, pause, authenticate, authenticateWeChat, updateProfile, setAvatar, linkEmail, enter, createRoom, action, logout, deleteAccount } = useRoom();
+const {
+  session, state, status, feedback, error, busy, pendingAction, emailVerification, passwordChange,
+  resume, pause, authenticate, authenticateWeChat, updateProfile, setAvatar, linkEmail, requestEmailCode,
+  verifyEmail, changePassword, resetPassword, enter, createRoom, action, logout, deleteAccount,
+} = useRoom();
 const email = ref('');
 const password = ref('');
+const confirmPassword = ref('');
+const emailCode = ref('');
 const name = ref('');
 const code = ref('');
 const validCode = computed(() => inviteCode(code.value));
 const inviteNotice = ref<{ message: string; warning: boolean } | null>(null);
-const register = ref(false);
+const authStage = ref<'login' | 'register' | 'reset'>('login');
+const needsEmailCode = computed(() => emailVerification.value && authStage.value !== 'login');
 const loginOpen = ref(true);
 const emailMode = ref(true);
 // #ifdef MP-WEIXIN
@@ -200,7 +208,7 @@ function openLogin() {
 function closeLogin() {
   loginOpen.value = false;
   emailMode.value = false;
-  register.value = false;
+  changeAuthStage('login');
   email.value = '';
   password.value = '';
   name.value = '';
@@ -253,9 +261,14 @@ onShareAppMessage(() => ({
 // #endif
 
 function changeLoginMode() {
-  register.value = false;
+  changeAuthStage('login');
   emailMode.value = !emailMode.value;
+}
+function changeAuthStage(stage: typeof authStage.value) {
+  authStage.value = stage;
   password.value = '';
+  confirmPassword.value = '';
+  emailCode.value = '';
   clearNotice();
 }
 function allowLogin() {
@@ -267,11 +280,31 @@ function allowLogin() {
   // #endif
   return !unavailable.value;
 }
-function signIn() {
+async function sendAuthCode() {
+  if (!allowLogin() || authStage.value === 'login') return false;
+  if (!email.value.trim()) {
+    error.value = '请输入邮箱地址';
+    return false;
+  }
+  return requestEmailCode(authStage.value, email.value.trim());
+}
+async function signIn() {
   if (!allowLogin()) return;
   if (!email.value.trim() || !password.value) { error.value = '请输入邮箱和密码'; return; }
-  void authenticate(register.value ? 'register' : 'login', { email: email.value.trim(), password: password.value, name: name.value })
-    .then(ok => { if (ok) password.value = ''; });
+  if (needsEmailCode.value && !/^\d{6}$/.test(emailCode.value)) { error.value = '请输入 6 位邮箱验证码'; return; }
+  if (authStage.value === 'reset') {
+    if (password.value !== confirmPassword.value) { error.value = '两次密码不一致'; return; }
+    if (await resetPassword(email.value.trim(), emailCode.value, password.value)) {
+      const notice = feedback.value;
+      changeAuthStage('login');
+      feedback.value = notice;
+    }
+    return;
+  }
+  if (await authenticate(authStage.value, { email: email.value.trim(), password: password.value, name: name.value, code: emailCode.value })) {
+    password.value = '';
+    emailCode.value = '';
+  }
 }
 function switchHomeTab(next: 'create' | 'join') {
   if (homeTab.value === next) return;
@@ -474,9 +507,9 @@ function tapSeat(target: number) {
         <view class="hero-copy"><text class="hero-title">月夜俱乐部</text><text class="hero-caption">狼人杀 · 聚会助手</text></view>
       </view>
       <view class="panel auth-panel">
-        <text class="form-title">{{ !emailMode ? '登录狼人杀' : register ? '注册账号' : '邮箱登录' }}</text>
+        <text class="form-title">{{ !emailMode ? '登录狼人杀' : authStage === 'register' ? '注册账号' : authStage === 'reset' ? '找回密码' : '邮箱登录' }}</text>
         <!-- #ifdef MP-WEIXIN -->
-        <text class="subtle">登录后可创建或加入房间。已设置的游戏昵称会保留。</text>
+        <text v-if="authStage !== 'reset'" class="subtle">登录后可创建或加入房间。已设置的游戏昵称会保留。</text>
         <!-- #endif -->
         <view v-if="feedback || error" aria-live="polite" class="notice" :class="{ warning: error }">{{ error || feedback }}</view>
         <!-- #ifdef MP-WEIXIN -->
@@ -490,17 +523,25 @@ function tapSeat(target: number) {
             <text class="field-label">邮箱地址</text>
             <input v-model="email" class="field" type="text" aria-label="邮箱地址" maxlength="254" placeholder="you@example.com" />
           </view>
+          <EmailCodeField v-if="needsEmailCode" :key="authStage" v-model="emailCode" :disabled="unavailable"
+            :sending="pendingAction === 'requestEmailCode'" :request="sendAuthCode" />
           <view class="field-group">
-            <text class="field-label">密码</text>
-            <input v-model="password" class="field" password aria-label="密码" maxlength="128" placeholder="至少 6 位" confirm-type="go" @confirm="signIn" />
+            <text class="field-label">{{ authStage === 'reset' ? '新密码' : '密码' }}</text>
+            <input v-model="password" class="field" password :aria-label="authStage === 'reset' ? '新密码' : '密码'"
+              maxlength="128" placeholder="至少 6 位" :confirm-type="authStage === 'reset' ? 'next' : 'go'" @confirm="authStage !== 'reset' && signIn()" />
           </view>
-          <view v-if="register" class="field-group">
+          <view v-if="authStage === 'reset'" class="field-group">
+            <text class="field-label">确认新密码</text>
+            <input v-model="confirmPassword" class="field" password aria-label="确认新密码" maxlength="128" placeholder="再输入一次新密码" confirm-type="go" @confirm="signIn" />
+          </view>
+          <view v-if="authStage === 'register'" class="field-group">
             <text class="field-label">昵称（可选）</text>
             <input v-model="name" class="field" placeholder="留空将自动生成昵称" maxlength="12" @confirm="signIn" />
           </view>
-          <button class="primary" :disabled="unavailable" @tap="signIn">{{ busy ? '正在提交…' : register ? '创建账号' : '登录' }}</button>
+          <button class="primary" :disabled="unavailable" @tap="signIn">{{ busy && pendingAction !== 'requestEmailCode' ? '正在提交…' : authStage === 'register' ? '创建账号' : authStage === 'reset' ? '重置密码' : '登录' }}</button>
           <view class="auth-options">
-            <button class="quiet" :disabled="busy" @tap="register = !register; error = ''">{{ register ? '返回登录' : '注册账号' }}</button>
+            <button class="quiet" :disabled="busy" @tap="changeAuthStage(authStage === 'login' ? 'register' : 'login')">{{ authStage === 'login' ? '注册账号' : '返回登录' }}</button>
+            <button v-if="authStage === 'login' && emailVerification" class="quiet" :disabled="busy" @tap="changeAuthStage('reset')">忘记密码</button>
             <!-- #ifdef MP-WEIXIN -->
             <button class="quiet" :disabled="busy" @tap="changeLoginMode">返回微信登录</button>
             <!-- #endif -->
@@ -531,6 +572,8 @@ function tapSeat(target: number) {
     <template v-if="!state">
       <AccountSettings v-if="accountOpen && session" :account="session" :disabled="unavailable" :busy="busy"
         :error="error" :feedback="feedback" :update="updateProfile" :set-avatar="setAvatar" :link="linkEmail"
+        :email-verification="emailVerification" :password-change="passwordChange" :request-code="requestEmailCode"
+        :verify="verifyEmail" :change-password="changePassword" :sending-code="pendingAction === 'requestEmailCode'"
         @close="toggleAccount(false)" @clear-notice="clearNotice" @logout="logout" @delete="confirmDeletion" @policy="openPolicy" />
 
       <view v-if="session || guestRoom" v-show="homeVisible && !accountOpen" class="home-main">

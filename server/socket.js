@@ -185,10 +185,15 @@ export async function initSocket(server, opts) {
     }, persist);
   }
   async function invalidate(token) {
-    const matches = [...connections].filter(socket => socket.data.token === token);
+    await invalidateSessions([token], true);
+  }
+  async function invalidateSessions(tokens, remove = false) {
+    if (!tokens.length) return;
+    const revoked = new Set(tokens);
+    const matches = [...connections].filter(socket => revoked.has(socket.data.token));
     try {
       await commitRooms(matches.map(roomOf), () => {
-        for (const socket of matches) detach(socket, { remove: true });
+        for (const socket of matches) detach(socket, { remove });
       });
     } finally {
       for (const socket of matches) {
@@ -381,7 +386,7 @@ export async function initSocket(server, opts) {
           let res;
           if (event === 'loginWeChat') res = await auth.loginWeChat(payload.code, ip, payload.nickname);
           else if (event === 'login') res = await auth.login(payload.email, payload.password, ip);
-          else res = await auth.register(payload.email, payload.password, payload.name, ip);
+          else res = await auth.register(payload.email, payload.password, payload.name, ip, payload.code);
           if (res.error) return fail(cb, res.error);
           try {
             await ordered(async () => {
@@ -397,6 +402,34 @@ export async function initSocket(server, opts) {
             await auth.logout(res.token).catch(() => {});
             throw error;
           }
+          return;
+        }
+
+        if (event === 'getAuthOptions') {
+          if (cb) cb({ ok: true, emailVerification: auth.emailVerification, passwordChange: true });
+          return;
+        }
+        if (event === 'requestEmailCode' || event === 'resetPassword' || event === 'changePassword' || event === 'verifyEmail') {
+          const ip = clientIP(socket, opts.trustedProxies || TRUSTED_PROXIES);
+          const token = socket.data.token;
+          const needsUser = event === 'changePassword' || event === 'verifyEmail' ||
+            (event === 'requestEmailCode' && ['link', 'verify'].includes(payload.purpose));
+          const user = needsUser ? await auth.authenticateToken(token) : null;
+          if (needsUser && !user) return fail(cb, '请先登录，登录已失效');
+          if (event === 'verifyEmail' && limited('verify:' + user.id, 12)) return fail(cb, '操作过于频繁，请稍后再试');
+          let result;
+          if (event === 'requestEmailCode') result = await auth.requestEmailCode(payload.purpose, payload.email, user, ip);
+          if (event === 'verifyEmail') result = await auth.verifyEmail(user, payload.code, token);
+          if (event === 'changePassword') result = await auth.changePassword(user, token, payload.currentPassword, payload.password, ip);
+          if (event === 'resetPassword') result = await auth.resetPassword(payload.email, payload.code, payload.password, ip);
+          if (result.error) return fail(cb, result.error);
+          const { revokedTokens = [], ...response } = result;
+          if (revokedTokens.length) {
+            await ordered(() => invalidateSessions(revokedTokens)).catch(error => {
+              log('room_detach_failed_after_password_change', { reason: error.code || error.name }, 'error');
+            });
+          }
+          if (cb) cb({ ok: true, ...response });
           return;
         }
 
@@ -433,7 +466,7 @@ export async function initSocket(server, opts) {
           }
 
           if (event === 'getProfile' || event === 'updateProfile' || event === 'linkEmail') {
-            let result = { name: user.name, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked, avatarKey: user.avatarKey };
+            let result = { name: user.name, email: user.email, gameId: user.gameId, wechatLinked: !!user.wechatLinked, avatarKey: user.avatarKey, emailVerified: user.emailVerified };
             if (event === 'updateProfile') {
               if (Object.hasOwn(payload, 'avatarPixels')) {
                 if (limited('avatar:' + user.gameId, 12)) return fail(cb, '头像修改过于频繁，请稍后再试');
@@ -452,7 +485,7 @@ export async function initSocket(server, opts) {
                 return fail(cb, '请退出房间，或等当前对局结束后再绑定已有邮箱');
               }
               const ip = clientIP(socket, opts.trustedProxies || TRUSTED_PROXIES);
-              result = await auth.linkEmail(user, payload.mode, payload.email, payload.password, ip);
+              result = await auth.linkEmail(user, payload.mode, payload.email, payload.password, ip, payload.code);
               if (result.token) {
                 // Binding takes place outside active rooms, so only the session switches.
                 socket.data.token = result.token;
@@ -509,6 +542,11 @@ export async function initSocket(server, opts) {
     on('updateProfile');
     on('setAvatar');
     on('linkEmail');
+    on('getAuthOptions');
+    on('requestEmailCode');
+    on('verifyEmail');
+    on('changePassword');
+    on('resetPassword');
     for (const [event, handler] of Object.entries(commands)) on(event, handler);
     socket.on('disconnect', () => {
       connections.delete(socket);

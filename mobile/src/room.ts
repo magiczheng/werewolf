@@ -22,6 +22,8 @@ export function useRoom() {
   const status = ref<'offline' | 'connecting' | 'online'>('offline');
   const error = ref('');
   const feedback = ref('');
+  const emailVerification = ref(false);
+  const passwordChange = ref(false);
   const busy = ref(false);
   const pendingAction = ref('');
   let lastRoom = saved.code || '';
@@ -73,6 +75,16 @@ export function useRoom() {
       if (socket !== connection) return;
       error.value = '';
       if (session.value && !authenticated) expire();
+      try {
+        const options = await connection.command<{ emailVerification: boolean; passwordChange: boolean }>('getAuthOptions');
+        if (socket !== connection) return;
+        emailVerification.value = options.emailVerification;
+        passwordChange.value = options.passwordChange;
+      } catch (err) {
+        if (!(err instanceof CommandError)) throw err;
+        emailVerification.value = false;
+        passwordChange.value = false;
+      }
       if (authenticated && session.value) {
         try {
           const profile = await connection.command<AccountProfile>('getProfile');
@@ -143,11 +155,14 @@ export function useRoom() {
   }
 
   function saveSession(result: Session) {
-    session.value = { token: result.token, email: result.email, name: result.name, gameId: result.gameId, wechatLinked: result.wechatLinked, avatarKey: result.avatarKey };
+    session.value = {
+      token: result.token, email: result.email, name: result.name, gameId: result.gameId,
+      wechatLinked: result.wechatLinked, avatarKey: result.avatarKey, emailVerified: result.emailVerified,
+    };
     save();
   }
 
-  function authenticate(event: 'login' | 'register', payload: { email: string; password: string; name: string }) {
+  function authenticate(event: 'login' | 'register', payload: { email: string; password: string; name: string; code?: string }) {
     return run(async connection => saveSession(await connection.command<Session>(event, payload)));
   }
   async function authenticateWeChat() {
@@ -175,15 +190,40 @@ export function useRoom() {
       feedback.value = avatarPath ? '头像和昵称已保存' : '昵称已保存';
     });
   }
-  function linkEmail(mode: 'existing' | 'new', email: string, password: string) {
+  function linkEmail(mode: 'existing' | 'new', email: string, password: string, code?: string) {
     return run(async connection => {
-      const profile = await connection.command<AccountProfile & { token?: string }>('linkEmail', { mode, email, password });
+      const profile = await connection.command<AccountProfile & { token?: string }>('linkEmail', { mode, email, password, code });
       if (!session.value) return;
       const token = profile.token || session.value.token;
       if (profile.gameId !== session.value.gameId) clearRoom();
       saveSession({ ...profile, token });
       feedback.value = mode === 'existing' ? '已绑定原邮箱账号' : '已开通邮箱登录';
     });
+  }
+  function requestEmailCode(purpose: 'register' | 'link' | 'verify' | 'reset', email?: string) {
+    return run(async connection => {
+      const result = await connection.command<{ message: string }>('requestEmailCode', { purpose, email });
+      feedback.value = result.message;
+    }, 'requestEmailCode');
+  }
+  function verifyEmail(code: string) {
+    return run(async connection => {
+      const profile = await connection.command<AccountProfile>('verifyEmail', { code });
+      if (session.value) saveSession({ ...profile, token: session.value.token });
+      feedback.value = '邮箱已验证，可用于找回密码';
+    }, 'verifyEmail');
+  }
+  function changePassword(currentPassword: string, password: string) {
+    return run(async connection => {
+      await connection.command('changePassword', { currentPassword, password });
+      feedback.value = '密码已更新，其他设备需要重新登录';
+    }, 'changePassword');
+  }
+  function resetPassword(email: string, code: string, password: string) {
+    return run(async connection => {
+      await connection.command('resetPassword', { email, code, password });
+      feedback.value = '密码已重置，请使用新密码登录';
+    }, 'resetPassword');
   }
   async function setAvatar(path: string | null) {
     // #ifdef MP-WEIXIN
@@ -266,5 +306,9 @@ export function useRoom() {
       uni.removeStorageSync(key);
     });
   }
-  return { session, state, status, feedback, error, busy, pendingAction, resume, pause, authenticate, authenticateWeChat, updateProfile, setAvatar, linkEmail, enter, createRoom, action, logout, deleteAccount };
+  return {
+    session, state, status, feedback, error, busy, pendingAction, emailVerification, passwordChange,
+    resume, pause, authenticate, authenticateWeChat, updateProfile, setAvatar, linkEmail, requestEmailCode,
+    verifyEmail, changePassword, resetPassword, enter, createRoom, action, logout, deleteAccount,
+  };
 }
