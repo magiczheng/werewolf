@@ -43,7 +43,7 @@ test('Resend 的各用途验证码邮件同时提供 HTML 和纯文本，配置�
     messages.push({ body, id: request.headers['Idempotency-Key'] });
     return new Response(null, { status: 202 });
   });
-  for (const [purpose, action] of Object.entries({ register: '注册账号', link: '绑定邮箱', verify: '验证邮箱', reset: '找回密码' })) {
+  for (const [purpose, action] of Object.entries({ register: '注册账号', link: '绑定邮箱', verify: '验证邮箱', changeEmail: '更换邮箱', reset: '找回密码' })) {
     await send({ email, purpose, code: '012345', id: 'send-' + purpose });
     const { body, id } = messages.at(-1);
     assert.equal(id, 'send-' + purpose);
@@ -54,7 +54,7 @@ test('Resend 的各用途验证码邮件同时提供 HTML 和纯文本，配置�
     assert.match(body.html, /<strong>10 分钟<\/strong>/);
   }
   await assert.rejects(send({ email, purpose: 'register', code: '<img>', id: 'invalid' }), /Invalid verification email/);
-  assert.equal(messages.length, 4);
+  assert.equal(messages.length, 5);
 });
 
 test('注册验证码只能发送一次，五次失败后锁定，过期后可重发并原子完成注册', async t => {
@@ -136,4 +136,54 @@ test('微信绑定验证码限定当前账号；绑定已有邮箱仍需原密�
   const created = await auth.linkEmail(secondPlayer, 'new', otherEmail, newPassword, ip, sent.get('link:' + otherEmail));
   assert.equal(created.gameId, other.gameId);
   assert.equal(created.emailVerified, true);
+});
+
+test('更换邮箱须通过当前密码和新邮箱验证，保留身份并撤销其他会话和旧邮箱找回码', async t => {
+  const { auth, db, sent, delivery } = await fixture(t);
+  const registered = await createAuth(db).register(email, oldPassword, '平安', ip);
+  const player = await auth.authenticateToken(registered.token);
+  await auth.requestEmailCode('verify', null, player, ip);
+  await auth.verifyEmail(player, sent.get('verify:' + email), registered.token);
+  const otherSession = await auth.login(email, oldPassword, ip);
+  const delivered = once(delivery, 'sent');
+  await auth.requestEmailCode('reset', email, null, ip);
+  const [oldReset] = await delivered;
+  const target = 'new-address@example.test';
+  assert.match((await auth.requestEmailCode('changeEmail', email.toUpperCase(), player, ip)).error, /相同/);
+  const occupied = await createAuth(db).register('taken@example.test', newPassword, '', ip);
+  assert.match((await auth.requestEmailCode('changeEmail', occupied.email, player, ip)).error, /已被使用/);
+  await auth.requestEmailCode('changeEmail', target.toUpperCase(), player, ip);
+  const code = sent.get('changeEmail:' + target);
+  assert.match((await auth.changeEmail(player, registered.token, target, newPassword, code, ip)).error, /密码/);
+  assert.match((await auth.changeEmail(player, occupied.token, target, oldPassword, code, ip)).error, /登录/);
+  assert.match((await auth.changeEmail(player, registered.token, 'another@example.test', oldPassword, code, ip)).error, /验证码/);
+  const [first, second] = await Promise.all([1, 2].map(() =>
+    auth.changeEmail(player, registered.token, target, oldPassword, code, ip)));
+  const success = [first, second].filter(result => result.email);
+  assert.equal(success.length, 1);
+  assert.equal(success[0].emailVerified, true);
+  assert.deepEqual(success[0].revokedTokens, [otherSession.token]);
+  assert.equal(await auth.authenticateToken(otherSession.token), null);
+  assert.equal((await auth.authenticateToken(registered.token)).email, target);
+  assert.ok((await auth.login(email, oldPassword, ip)).error);
+  assert.equal((await auth.login(target, oldPassword, ip)).gameId, player.gameId);
+  assert.ok((await auth.resetPassword(email, oldReset.code, newPassword, ip)).error);
+});
+
+test('已登录忘记当前密码时，验证码只能修改本账号密码并保留当前会话', async t => {
+  const { auth, db, delivery, sent } = await fixture(t);
+  await auth.requestEmailCode('register', email, null, ip);
+  const first = await auth.register(email, oldPassword, '', ip, sent.get('register:' + email));
+  const user = await auth.authenticateToken(first.token);
+  const second = await auth.login(email, oldPassword, ip);
+  const stranger = await createAuth(db).register('stranger@example.test', newPassword, '', ip);
+  const delivered = once(delivery, 'sent');
+  await auth.requestEmailCode('reset', email, null, ip);
+  const [message] = await delivered;
+  const modify = token => auth.resetPassword(email, message.code, newPassword, ip, { user, token });
+  assert.ok((await modify(stranger.token)).error);
+  assert.deepEqual((await modify(first.token)).revokedTokens, [second.token]);
+  assert.ok((await modify(first.token)).error);
+  assert.ok(await auth.authenticateToken(first.token));
+  assert.equal((await auth.login(email, newPassword, ip)).gameId, user.gameId);
 });

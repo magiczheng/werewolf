@@ -202,6 +202,12 @@ export const net = {
     return res;
   },
 
+  async changeEmail(email, currentPassword, code) {
+    const result = await this.emit('changeEmail', { email, currentPassword, code });
+    saveSession(result);
+    return result;
+  },
+
   async updateProfile(name) {
     const result = await this.emit('updateProfile', { name });
     saveSession(result);

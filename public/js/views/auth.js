@@ -19,7 +19,7 @@ export function renderAuth(root, onDone) {
   const reset = mode === 'reset';
   const emailInput = el('input', {
     class: 'input', type: 'email', placeholder: 'you@example.com',
-    autocomplete: 'username', inputmode: 'email', draftKey: 'auth-email', id: 'auth-email', required: true,
+    autocomplete: 'username', inputmode: 'email', draftKey: 'auth-email', id: 'auth-email', maxlength: 254, required: true,
   });
   const passInput = el('input', {
     class: 'input', type: 'password', placeholder: '至少 6 位',
@@ -29,10 +29,14 @@ export function renderAuth(root, onDone) {
     class: 'input', type: 'password', autocomplete: 'new-password', id: 'auth-confirm', required: true, maxlength: 128,
     placeholder: '再输入一次新密码',
   });
-  const code = needsCode && emailCodeField('auth-code', () => {
-    if (!emailInput.reportValidity()) throw new Error('请输入有效邮箱地址');
-    return net.emit('requestEmailCode', { email: emailInput.value.trim(), purpose: mode });
+  const code = needsCode && emailCodeField('auth-code', {
+    purpose: mode, address: () => emailInput.value,
+    request: () => {
+      if (!emailInput.reportValidity()) throw new Error('请输入有效邮箱地址');
+      return net.emit('requestEmailCode', { email: emailInput.value.trim(), purpose: mode });
+    },
   });
+  if (code) emailInput.addEventListener('input', code.refresh);
   const nameInput = el('input', {
     class: 'input', type: 'text', placeholder: '留空将自动生成昵称', maxlength: 12, draftKey: 'auth-name', id: 'auth-name',
   });
@@ -43,6 +47,7 @@ export function renderAuth(root, onDone) {
     const email = emailInput.value.trim();
     const password = passInput.value;
     if (!email || !password) return toast('请输入邮箱和密码', true);
+    if (mode !== 'login' && password.length < 6) return toast('密码至少需要 6 位', true);
     if (reset && password !== confirm.value) return toast('两次密码不一致', true);
     busy = true;
     setPending(btn, true);

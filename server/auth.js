@@ -110,7 +110,7 @@ export function createAuth(db, opts = {}) {
         if (!matchHash(user, hash)) return BAD_LOGIN;
         return await transaction(db, async connection => {
           const [[current]] = await connection.execute('SELECT * FROM users WHERE id = ? FOR UPDATE', [user.id]);
-          if (current?.pass_hash !== user.pass_hash) return { error: '密码已更新，请重新登录' };
+          if (current?.email !== normalized || current.pass_hash !== user.pass_hash) return { error: '登录信息已更新，请重新登录' };
           return issue(connection, current);
         });
       }
@@ -203,11 +203,15 @@ export function createAuth(db, opts = {}) {
 
   async function requestEmailCode(purpose, email, user, ip) {
     if (!challenges) return EMAIL_UNAVAILABLE;
-    if (!['register', 'reset', 'verify', 'link'].includes(purpose)) return { error: '验证码用途无效' };
+    if (!['register', 'reset', 'verify', 'link', 'changeEmail'].includes(purpose)) return { error: '验证码用途无效' };
     if (purpose === 'verify' && (!user?.email || user.emailVerified)) return { error: '当前账号无需验证邮箱' };
     if (purpose === 'link' && (!user?.wechatLinked || user.email)) return { error: '当前账号无法绑定邮箱' };
     const normalized = purpose === 'verify' ? user.email : normalizeEmail(email);
     if (!validEmail(normalized)) return { error: '邮箱格式不正确' };
+    if (purpose === 'changeEmail') {
+      if (!user?.email) return { error: '请先绑定邮箱' };
+      if (normalized === user.email) return { error: '新邮箱与当前邮箱相同' };
+    }
     if (emailsPending >= 8 || (ip && !checkRate('mail-ip:' + ip, 12, 600000))) {
       return purpose === 'reset' ? RESET_SENT : RATE_ERROR;
     }
@@ -224,7 +228,11 @@ export function createAuth(db, opts = {}) {
       return RESET_SENT;
     }
     try {
-      const result = await challenges.issue(normalized, purpose, purpose === 'register' ? 0 : user.id);
+      if (purpose === 'changeEmail' && await findEmail(normalized)) return { error: '该邮箱已被使用，请填写其他邮箱' };
+      // A replacement code belongs to the account and its original login address.
+      let owner = purpose === 'register' ? 0 : user.id;
+      if (purpose === 'changeEmail') owner = [user.id, user.email];
+      const result = await challenges.issue(normalized, purpose, owner);
       return result.error ? result : { message: '验证码已发送，请查收邮件' };
     } finally { emailsPending--; }
   }
@@ -248,14 +256,50 @@ export function createAuth(db, opts = {}) {
     if (account && session && !await isSuspended(connection, account.id)) return account;
   }
 
+  async function changeEmail(user, token, email, password, code, ip) {
+    if (!challenges) return EMAIL_UNAVAILABLE;
+    if (!user?.email) return { error: '请先绑定邮箱' };
+    return withEmailHash(email, password, ip, async normalized => {
+      if (normalized === user.email) return { error: '新邮箱与当前邮箱相同' };
+      const stored = await findEmail(user.email);
+      if (stored?.id !== user.id || !stored.pass_salt || !matchHash(stored, await scryptAsync(password, stored.pass_salt, 64))) {
+        return { error: '当前密码错误' };
+      }
+      try {
+        return await transaction(db, async connection => {
+          const account = await lockSessionAccount(connection, user, token);
+          if (!account || account.email !== stored.email || account.pass_hash !== stored.pass_hash) {
+            return { error: '登录信息已变化，请重新登录' };
+          }
+          const failure = await challenges.consume(connection, normalized, 'changeEmail', [account.id, account.email], code);
+          if (failure) return failure;
+          await connection.execute('UPDATE users SET email = ? WHERE id = ?', [normalized, account.id]);
+          await markVerified(connection, account.id, normalized);
+          await challenges.revokeReset(connection, account.email, account.id);
+          return {
+            ...await accountProfile(connection, { ...account, email: normalized }),
+            ...await revokeOtherSessions(connection, account.id, token),
+          };
+        });
+      } catch (error) {
+        if (error.code === 'ER_DUP_ENTRY') return { error: '该邮箱已被使用，请填写其他邮箱' };
+        throw error;
+      }
+    }, 'change-email:' + user.id);
+  }
+
   async function replacePassword(connection, account, password, keepToken = '') {
     const salt = randomBytes(16).toString('hex');
     const hash = await scryptAsync(password, salt, 64);
     await connection.execute('UPDATE users SET pass_salt = ?, pass_hash = ? WHERE id = ?', [salt, hash.toString('hex'), account.id]);
     if (challenges) await challenges.revokeReset(connection, account.email, account.id);
+    return revokeOtherSessions(connection, account.id, keepToken);
+  }
+
+  async function revokeOtherSessions(connection, userId, keepToken) {
     const [sessions] = await connection.execute('SELECT token FROM sessions WHERE user_id = ? AND token <> ?',
-      [account.id, keepToken]);
-    await connection.execute('DELETE FROM sessions WHERE user_id = ? AND token <> ?', [account.id, keepToken]);
+      [userId, keepToken]);
+    await connection.execute('DELETE FROM sessions WHERE user_id = ? AND token <> ?', [userId, keepToken]);
     return { revokedTokens: sessions.map(session => session.token) };
   }
 
@@ -265,24 +309,25 @@ export function createAuth(db, opts = {}) {
       if (!validPassword(currentPassword)) return { error: '当前密码错误' };
       if (currentPassword === password) return { error: '新密码不能与当前密码相同' };
       const stored = await findEmail(user.email);
-      if (!stored?.pass_salt || !matchHash(stored, await scryptAsync(currentPassword, stored.pass_salt, 64))) {
+      if (stored?.id !== user.id || !stored.pass_salt || !matchHash(stored, await scryptAsync(currentPassword, stored.pass_salt, 64))) {
         return { error: '当前密码错误' };
       }
       return transaction(db, async connection => {
         const account = await lockSessionAccount(connection, user, token);
-        if (!account || account.pass_hash !== stored.pass_hash) return { error: '账号状态已变化，请重新登录' };
+        if (!account || account.email !== stored.email || account.pass_hash !== stored.pass_hash) return { error: '账号状态已变化，请重新登录' };
         return replacePassword(connection, account, password, token);
       });
     });
   }
 
-  async function resetPassword(email, code, password, ip) {
+  async function resetPassword(email, code, password, ip, session) {
     if (!challenges) return EMAIL_UNAVAILABLE;
     return withEmailHash(email, password, ip, async normalized => transaction(db, async connection => {
-      const [[account]] = await connection.execute('SELECT * FROM users WHERE email = ? FOR UPDATE', [normalized]);
-      if (!account?.pass_hash || !await verified(connection, account) || await isSuspended(connection, account.id)) return RESET_ERROR;
+      const account = session ? await lockSessionAccount(connection, session.user, session.token)
+        : (await connection.execute('SELECT * FROM users WHERE email = ? FOR UPDATE', [normalized]))[0][0];
+      if (!account?.pass_hash || account.email !== normalized || !await verified(connection, account) || await isSuspended(connection, account.id)) return RESET_ERROR;
       if (await challenges.consume(connection, normalized, 'reset', account.id, code)) return RESET_ERROR;
-      return replacePassword(connection, account, password);
+      return replacePassword(connection, account, password, session?.token);
     }));
   }
 
@@ -350,6 +395,7 @@ export function createAuth(db, opts = {}) {
     linkEmail,
     requestEmailCode,
     verifyEmail,
+    changeEmail,
     changePassword,
     resetPassword,
     emailVerification: !!challenges,

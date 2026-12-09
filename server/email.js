@@ -10,6 +10,7 @@ const ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PURPOSES = {
   register: '注册账号',
   link: '绑定邮箱',
+  changeEmail: '更换邮箱',
   verify: '验证邮箱',
   reset: '找回密码',
 };

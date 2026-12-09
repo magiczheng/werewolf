@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { guidePath } from '../guide';
+import MiniProgramVersion from './MiniProgramVersion.vue';
 
 defineProps<{ invite: string }>();
 defineEmits<{ login: []; room: [mode: 'create' | 'join']; policy: [kind: 'privacy' | 'terms'] }>();
@@ -31,9 +32,12 @@ defineEmits<{ login: []; room: [mode: 'create' | 'join']; policy: [kind: 'privac
         </view>
         <button class="secondary" @tap="$emit('login')">登录账号</button>
       </view>
-      <view class="row">
-        <button class="legal-link" @tap="$emit('policy', 'terms')">用户服务协议</button>
-        <button class="legal-link" @tap="$emit('policy', 'privacy')">隐私政策</button>
+      <view class="guest-footer">
+        <view class="row">
+          <button class="legal-link" @tap="$emit('policy', 'terms')">用户服务协议</button>
+          <button class="legal-link" @tap="$emit('policy', 'privacy')">隐私政策</button>
+        </view>
+        <MiniProgramVersion />
       </view>
     </view>
   </view>
@@ -66,6 +70,7 @@ button, .guide-link { min-height: 44px; line-height: 42px; border: 1px solid tra
 .secondary { color: var(--ww-ink); background: var(--ww-raised); border-color: var(--ww-line); }
 .secondary:active { background: var(--ww-hover); }
 .legal-link { padding: 0 3px; font-size: 12px; color: var(--ww-muted); background: transparent; }
+.guest-footer { text-align: center; }
 /* #ifdef H5 */
 @media (hover: hover) and (pointer: fine) {
   .primary:hover { background: var(--ww-accent-hover); }

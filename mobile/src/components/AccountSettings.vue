@@ -5,6 +5,9 @@ import { avatarUrl } from '../server';
 import PlayerPortrait from './PlayerPortrait.vue';
 import EmailCodeField from './EmailCodeField.vue';
 import { submittedNickname } from '../nickname';
+// #ifdef MP-WEIXIN
+import MiniProgramVersion from './MiniProgramVersion.vue';
+// #endif
 
 type LinkMode = 'existing' | 'new';
 const props = defineProps<{
@@ -18,10 +21,12 @@ const props = defineProps<{
   link: (mode: LinkMode, email: string, password: string, code?: string) => Promise<boolean>;
   emailVerification: boolean;
   passwordChange: boolean;
+  emailAccountSettings: boolean;
+  changeEmail: (email: string, currentPassword: string, code: string) => Promise<boolean>;
   sendingCode: boolean;
-  requestCode: (purpose: 'link' | 'verify', email?: string) => Promise<boolean>;
+  requestCode: (purpose: 'link' | 'verify' | 'changeEmail' | 'reset', email?: string) => Promise<boolean>;
   verify: (code: string) => Promise<boolean>;
-  changePassword: (currentPassword: string, password: string) => Promise<boolean>;
+  changePassword: (currentPassword: string, password: string, code?: string) => Promise<boolean>;
 }>();
 const emit = defineEmits<{ close: []; logout: []; clearNotice: []; delete: []; policy: [kind: 'privacy' | 'terms'] }>();
 const nickname = ref(props.account.name);
@@ -30,13 +35,15 @@ const email = ref('');
 const password = ref('');
 const confirmPassword = ref('');
 const emailCode = ref('');
-const security = ref<'verify' | 'password' | null>(null);
+const security = ref<'verify' | 'password' | 'changeEmail' | 'recover' | null>(null);
 const currentPassword = ref('');
 const nextPassword = ref('');
 const confirmNextPassword = ref('');
 const emailConsent = ref(false);
 const localError = ref('');
-const action = ref<'name' | 'email' | 'avatar' | 'verify' | 'password' | ''>('');
+const noticeArea = ref<'profile' | 'link' | 'security'>('profile');
+const notice = computed(() => localError.value || props.error || props.feedback);
+const action = ref<'name' | 'email' | 'avatar' | 'verify' | 'password' | 'changeEmail' | ''>('');
 const preview = ref('');
 const changed = computed(() => nickname.value.trim() !== props.account.name);
 const mark = computed(() => /^玩家[A-F0-9]{6}$/.test(props.account.name) ? '☾' : Array.from(props.account.name)[0] || '☾');
@@ -54,6 +61,7 @@ function chooseAvatar(event: { detail?: { avatarUrl?: string } }) {
 async function saveAvatar(path: string | null) {
   if (props.disabled) return;
   localError.value = '';
+  noticeArea.value = 'profile';
   action.value = 'avatar';
   try { if (await props.setAvatar(path)) preview.value = ''; }
   finally { action.value = ''; }
@@ -75,6 +83,7 @@ function confirmNew(event: Event) {
   void submitEmail();
 }
 function choose(value: LinkMode | null) {
+  noticeArea.value = 'link';
   mode.value = value;
   preview.value = '';
   password.value = '';
@@ -88,6 +97,7 @@ async function saveName(value: string) {
   const clean = value.trim();
   if (props.disabled || clean === props.account.name || !clean) return;
   localError.value = '';
+  noticeArea.value = 'profile';
   action.value = 'name';
   try { await props.update(clean); }
   finally { action.value = ''; }
@@ -99,6 +109,7 @@ async function submitEmail() {
   if (!email.value.trim() || !password.value) { localError.value = '请填写邮箱和密码'; return; }
   if (!emailConsent.value) { localError.value = '请确认同意将邮箱用于登录与账号绑定'; return; }
   if (props.emailVerification && !/^\d{6}$/.test(emailCode.value)) { localError.value = '请输入 6 位邮箱验证码'; return; }
+  if (mode.value === 'new' && password.value.length < 6) { localError.value = '密码至少需要 6 位'; return; }
   if (mode.value === 'new' && password.value !== confirmPassword.value) {
     localError.value = '两次密码不一致';
     return;
@@ -122,10 +133,15 @@ async function requestLinkCode() {
   return props.requestCode('link', email.value.trim());
 }
 function chooseSecurity(panel: typeof security.value) {
+  noticeArea.value = 'security';
+  const switchingProof = (security.value === 'recover' && panel === 'password') || (security.value === 'password' && panel === 'recover');
   security.value = panel;
+  email.value = '';
   currentPassword.value = '';
-  nextPassword.value = '';
-  confirmNextPassword.value = '';
+  if (!switchingProof) {
+    nextPassword.value = '';
+    confirmNextPassword.value = '';
+  }
   emailCode.value = '';
   localError.value = '';
   emit('clearNotice');
@@ -142,16 +158,41 @@ async function submitVerification() {
     }
   } finally { action.value = ''; }
 }
+async function requestChangeCode() {
+  localError.value = '';
+  emit('clearNotice');
+  const address = email.value.trim().toLowerCase();
+  if (!address) { localError.value = '请输入新邮箱地址'; return false; }
+  if (address === props.account.email) { localError.value = '新邮箱与当前邮箱相同'; return false; }
+  return props.requestCode('changeEmail', address);
+}
+async function submitChangeEmail() {
+  if (props.disabled) return;
+  localError.value = '';
+  if (!currentPassword.value) { localError.value = '请输入当前密码'; return; }
+  if (!/^\d{6}$/.test(emailCode.value)) { localError.value = '请输入发到新邮箱的 6 位验证码'; return; }
+  action.value = 'changeEmail';
+  try {
+    if (await props.changeEmail(email.value.trim(), currentPassword.value, emailCode.value)) {
+      security.value = null;
+      email.value = currentPassword.value = emailCode.value = '';
+    }
+  } finally { action.value = ''; }
+}
 async function submitPassword() {
   if (props.disabled) return;
   localError.value = '';
-  if (!currentPassword.value || !nextPassword.value) { localError.value = '请输入当前密码和新密码'; return; }
+  const recovery = security.value === 'recover';
+  if (recovery && !/^\d{6}$/.test(emailCode.value)) { localError.value = '请输入 6 位邮箱验证码'; return; }
+  if (!recovery && !currentPassword.value) { localError.value = '请输入当前密码'; return; }
+  if (nextPassword.value.length < 6) { localError.value = '新密码至少需要 6 位'; return; }
+  if (nextPassword.value === currentPassword.value) { localError.value = '新密码不能与当前密码相同'; return; }
   if (nextPassword.value !== confirmNextPassword.value) { localError.value = '两次密码不一致'; return; }
   action.value = 'password';
   try {
-    if (await props.changePassword(currentPassword.value, nextPassword.value)) {
+    if (await props.changePassword(currentPassword.value, nextPassword.value, recovery ? emailCode.value : undefined)) {
       security.value = null;
-      currentPassword.value = nextPassword.value = confirmNextPassword.value = '';
+      currentPassword.value = nextPassword.value = confirmNextPassword.value = emailCode.value = '';
     }
   } finally { action.value = ''; }
 }
@@ -191,8 +232,8 @@ async function submitPassword() {
       <!-- #endif -->
     </view>
 
-    <view v-if="localError || error || feedback" class="account-notice" :class="{ warning: localError || error }" aria-live="polite">
-      {{ localError || error || feedback }}
+    <view v-if="notice && noticeArea === 'profile'" class="account-notice" :class="{ warning: localError || error }" aria-live="polite">
+      {{ notice }}
     </view>
 
     <view v-if="!mode" class="account-card">
@@ -221,16 +262,16 @@ async function submitPassword() {
     </view>
 
     <view class="account-card">
-      <text class="section-title">{{ mode ? mode === 'existing' ? '绑定已有邮箱' : '新建邮箱登录' : '邮箱登录' }}</text>
+      <text class="section-title">{{ mode ? mode === 'existing' ? '绑定已有游戏账号' : '为当前账号开通' : '邮箱登录' }}</text>
       <view v-if="account.email" class="linked-email">
         <text class="email-value">{{ account.email }}</text>
         <text class="linked-tag">{{ emailVerification ? account.emailVerified ? '已验证' : '待验证' : '已开通' }}</text>
       </view>
       <template v-else-if="!mode">
-        <text class="meta">绑定后也可以用邮箱登录网页端。</text>
+        <text class="meta">已经用邮箱玩过，可绑定原游戏账号。首次使用邮箱，可为当前微信账号开通邮箱登录。</text>
         <view class="link-choices">
-          <button class="outline" :disabled="disabled" @tap="choose('existing')">绑定已有邮箱</button>
-          <button class="outline" :disabled="disabled" @tap="choose('new')">新建邮箱登录</button>
+          <button class="outline" :disabled="disabled" @tap="choose('existing')">绑定已有游戏账号</button>
+          <button class="outline" :disabled="disabled" @tap="choose('new')">为当前账号开通</button>
         </view>
       </template>
       <template v-else>
@@ -255,12 +296,13 @@ async function submitPassword() {
         <checkbox-group @change="emailConsent = $event.detail.value.includes('accepted')">
           <label class="email-consent"><checkbox value="accepted" :checked="emailConsent" color="#96723d" />同意将邮箱用于账号验证与登录</label>
         </checkbox-group>
-        <EmailCodeField v-if="emailVerification" v-model="emailCode" :disabled="disabled" :sending="sendingCode" :request="requestLinkCode" />
+        <EmailCodeField v-if="emailVerification" purpose="link" :email="email" :account="account.gameId" v-model="emailCode" :disabled="disabled" :sending="sendingCode" :request="requestLinkCode" />
         <view class="link-choices">
           <button class="outline" :disabled="busy" @tap="choose(null)">取消</button>
           <button class="gold" :disabled="disabled" @tap="submitEmail">{{ action === 'email' ? '正在提交…' : mode === 'existing' ? '验证并绑定' : '开通邮箱登录' }}</button>
         </view>
       </template>
+      <view v-if="notice && noticeArea === 'link'" class="account-notice" :class="{ warning: localError || error }" aria-live="polite">{{ notice }}</view>
     </view>
 
     <view v-if="account.email && (emailVerification || passwordChange)" class="account-card">
@@ -268,20 +310,42 @@ async function submitPassword() {
       <text v-if="emailVerification && !account.emailVerified" class="meta">验证邮箱后，可用验证码找回密码。</text>
       <view v-if="!security" class="link-choices">
         <button v-if="emailVerification && !account.emailVerified" class="outline" :disabled="disabled" @tap="chooseSecurity('verify')">验证邮箱</button>
+        <button v-if="emailAccountSettings" class="outline" :disabled="disabled" @tap="chooseSecurity('changeEmail')">更换邮箱</button>
         <button v-if="passwordChange" class="outline" :disabled="disabled" @tap="chooseSecurity('password')">修改密码</button>
       </view>
       <template v-else-if="security === 'verify'">
-        <EmailCodeField v-model="emailCode" :disabled="disabled" :sending="sendingCode" :request="() => requestCode('verify')" />
+        <EmailCodeField purpose="verify" :email="account.email || ''" :account="account.gameId" v-model="emailCode" :disabled="disabled" :sending="sendingCode" :request="() => requestCode('verify')" />
         <view class="link-choices">
           <button class="outline" :disabled="busy" @tap="chooseSecurity(null)">取消</button>
           <button class="gold" :disabled="disabled" @tap="submitVerification">{{ action === 'verify' ? '正在验证…' : '确认验证' }}</button>
         </view>
       </template>
-      <template v-else>
+      <template v-else-if="security === 'changeEmail'">
+        <text class="meta">验证码发到新邮箱。更换后用新邮箱登录和找回密码，其他设备需重新登录。</text>
         <view class="account-field">
+          <text>新邮箱地址</text>
+          <input v-model="email" class="account-input" aria-label="新邮箱地址" maxlength="254" :disabled="busy" placeholder="you@example.com" />
+        </view>
+        <view class="account-field">
+          <text>当前密码</text>
+          <input v-model="currentPassword" class="account-input" aria-label="当前密码" password maxlength="128" :disabled="busy" />
+        </view>
+        <EmailCodeField v-model="emailCode" purpose="changeEmail" :email="email" :account="account.gameId"
+          :disabled="disabled" :sending="sendingCode" :request="requestChangeCode" />
+        <view class="link-choices">
+          <button class="outline" :disabled="busy" @tap="chooseSecurity(null)">取消</button>
+          <button class="gold" :disabled="disabled" @tap="submitChangeEmail">{{ action === 'changeEmail' ? '正在更换…' : '确认更换邮箱' }}</button>
+        </view>
+      </template>
+      <template v-else>
+        <EmailCodeField v-if="security === 'recover'" purpose="reset" :email="account.email || ''"
+          v-model="emailCode" :disabled="disabled" :sending="sendingCode" :request="() => requestCode('reset', account.email || '')" />
+        <view v-else class="account-field">
           <text>当前密码</text>
           <input v-model="currentPassword" class="account-input" aria-label="当前密码" password maxlength="128" :disabled="busy" confirm-type="next" />
         </view>
+        <button v-if="emailAccountSettings && account.emailVerified" class="proof-switch" :disabled="disabled"
+          @tap="chooseSecurity(security === 'recover' ? 'password' : 'recover')">{{ security === 'recover' ? '使用当前密码' : '忘记当前密码？用邮箱验证' }}</button>
         <view class="account-field">
           <text>新密码</text>
           <input v-model="nextPassword" class="account-input" aria-label="新密码" password maxlength="128" :disabled="busy" placeholder="至少 6 位" confirm-type="next" />
@@ -295,6 +359,7 @@ async function submitPassword() {
           <button class="gold" :disabled="disabled" @tap="submitPassword">{{ action === 'password' ? '正在保存…' : '保存新密码' }}</button>
         </view>
       </template>
+      <view v-if="notice && noticeArea === 'security'" class="account-notice" :class="{ warning: localError || error }" aria-live="polite">{{ notice }}</view>
     </view>
 
     <view v-if="!mode" class="account-footer">
@@ -306,13 +371,18 @@ async function submitPassword() {
         <button :disabled="disabled" @tap="emit('logout')">退出登录</button>
         <button :disabled="disabled" @tap="emit('delete')">注销账号</button>
       </view>
+      <!-- #ifdef MP-WEIXIN -->
+      <MiniProgramVersion />
+      <!-- #endif -->
     </view>
   </view>
 </template>
 
 <style scoped>
+.proof-switch { margin: 0; padding: 0 4px; justify-self: start; background: transparent; color: var(--ww-accent); font-size: 13px; line-height: 44px; }
+.proof-switch::after { border: 0; }
 .email-consent { display: flex; align-items: center; gap: 6px; min-height: 44px; color: #c4d2c1; font-size: 13px; }
-.account-footer { border-top: 1px solid var(--ww-divider); }
+.account-footer { border-top: 1px solid var(--ww-divider); text-align: center; }
 .footer-links { display: flex; justify-content: center; gap: 14px; }
 .footer-links button { margin: 0; background: transparent; color: #d9c79c; font-size: 13px; line-height: 44px; padding: 0 8px; }
 .footer-links button::after { border: 0; }

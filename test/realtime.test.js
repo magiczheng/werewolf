@@ -60,6 +60,7 @@ test('小程序邮箱注册和改密生效，网页找回密码会结束小程�
   const fixture = await createTestDb();
   const server = createServer();
   let registerCode;
+  let replacementCode;
   let resetSent;
   const resetCode = new Promise(resolve => { resetSent = resolve; });
   const runtime = await initSocket(server, {
@@ -69,6 +70,7 @@ test('小程序邮箱注册和改密生效，网页找回密码会结束小程�
       async send({ purpose, code }) {
         if (purpose === 'register') registerCode = code;
         if (purpose === 'reset') resetSent(code);
+        if (purpose === 'changeEmail') replacementCode = code;
       },
     } },
   });
@@ -92,8 +94,14 @@ test('小程序邮箱注册和改密生效，网页找回密码会结束小程�
   await expired;
   assert.equal((await mobile.command('getProfile')).emailVerified, true);
   assert.match((await callWeb('getProfile')).error, /登录/);
-  assert.equal((await callWeb('requestEmailCode', { email, purpose: 'reset' })).ok, true);
-  assert.equal((await callWeb('resetPassword', { email, code: await resetCode, password: 'reset-password' })).ok, true);
+  const replacement = 'new-mobile@example.test';
+  assert.match((await callWeb('requestEmailCode', { email: replacement, purpose: 'changeEmail' })).error, /登录/);
+  assert.equal((await mobile.command('requestEmailCode', { email: replacement, purpose: 'changeEmail' })).ok, true);
+  const changed = await mobile.command('changeEmail', { email: replacement, code: replacementCode, currentPassword: 'changed-password' });
+  assert.equal(changed.gameId, profile.gameId);
+  assert.equal(changed.email, replacement);
+  assert.equal((await callWeb('requestEmailCode', { email: replacement, purpose: 'reset' })).ok, true);
+  assert.equal((await callWeb('resetPassword', { email: replacement, code: await resetCode, password: 'reset-password' })).ok, true);
   assert.match((await mobile.command('getProfile')).error, /登录/);
   await mobile.close();
 });

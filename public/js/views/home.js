@@ -16,6 +16,7 @@ export function renderHome(root, { onLogout }) {
 
   let busy = false;
   if (accountOpen) {
+    const emailValue = el('p', {}, acct.email);
     const profileName = el('input', { class: 'input', id: 'profile-name', maxlength: 12, value: acct.name });
     const status = el('p', { class: 'hint', role: 'status', 'aria-live': 'polite' }, '新房间默认使用这个昵称。');
     const save = el('button', { class: 'btn-primary', type: 'submit', disabled: true }, '保存昵称');
@@ -52,9 +53,9 @@ export function renderHome(root, { onLogout }) {
         ]),
         el('section', { class: 'card glass col account-settings' }, [
           form,
-          el('div', { class: 'field account-settings-email' }, [el('span', { class: 'hint' }, '登录邮箱'), el('p', {}, acct.email)]),
+          el('div', { class: 'field account-settings-email' }, [el('span', { class: 'hint' }, '登录邮箱'), emailValue]),
         ]),
-        accountSecurity(),
+        accountSecurity(email => { emailValue.textContent = email; }),
         el('button', { class: 'link-btn account-logout', type: 'button', click: () => { if (!busy) return onLogout(); } }, '退出登录'),
       ]),
     ]));

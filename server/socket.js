@@ -406,21 +406,26 @@ export async function initSocket(server, opts) {
         }
 
         if (event === 'getAuthOptions') {
-          if (cb) cb({ ok: true, emailVerification: auth.emailVerification, passwordChange: true });
+          if (cb) cb({ ok: true, emailVerification: auth.emailVerification, emailAccountSettings: auth.emailVerification, passwordChange: true });
           return;
         }
-        if (event === 'requestEmailCode' || event === 'resetPassword' || event === 'changePassword' || event === 'verifyEmail') {
+        if (event === 'requestEmailCode' || event === 'resetPassword' || event === 'changePassword' || event === 'verifyEmail' || event === 'changeEmail') {
           const ip = clientIP(socket, opts.trustedProxies || TRUSTED_PROXIES);
           const token = socket.data.token;
-          const needsUser = event === 'changePassword' || event === 'verifyEmail' ||
-            (event === 'requestEmailCode' && ['link', 'verify'].includes(payload.purpose));
+          const needsUser = event === 'changeEmail' || event === 'changePassword' || event === 'verifyEmail' ||
+            (event === 'requestEmailCode' && ['link', 'verify', 'changeEmail'].includes(payload.purpose));
           const user = needsUser ? await auth.authenticateToken(token) : null;
           if (needsUser && !user) return fail(cb, '请先登录，登录已失效');
           if (event === 'verifyEmail' && limited('verify:' + user.id, 12)) return fail(cb, '操作过于频繁，请稍后再试');
           let result;
           if (event === 'requestEmailCode') result = await auth.requestEmailCode(payload.purpose, payload.email, user, ip);
           if (event === 'verifyEmail') result = await auth.verifyEmail(user, payload.code, token);
-          if (event === 'changePassword') result = await auth.changePassword(user, token, payload.currentPassword, payload.password, ip);
+          if (event === 'changeEmail') result = await auth.changeEmail(user, token, payload.email, payload.currentPassword, payload.code, ip);
+          if (event === 'changePassword') {
+            result = payload.code === undefined
+              ? await auth.changePassword(user, token, payload.currentPassword, payload.password, ip)
+              : await auth.resetPassword(user.email, payload.code, payload.password, ip, { user, token });
+          }
           if (event === 'resetPassword') result = await auth.resetPassword(payload.email, payload.code, payload.password, ip);
           if (result.error) return fail(cb, result.error);
           const { revokedTokens = [], ...response } = result;
@@ -545,6 +550,7 @@ export async function initSocket(server, opts) {
     on('getAuthOptions');
     on('requestEmailCode');
     on('verifyEmail');
+    on('changeEmail');
     on('changePassword');
     on('resetPassword');
     for (const [event, handler] of Object.entries(commands)) on(event, handler);

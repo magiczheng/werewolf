@@ -23,6 +23,7 @@ export function useRoom() {
   const error = ref('');
   const feedback = ref('');
   const emailVerification = ref(false);
+  const emailAccountSettings = ref(false);
   const passwordChange = ref(false);
   const busy = ref(false);
   const pendingAction = ref('');
@@ -76,13 +77,15 @@ export function useRoom() {
       error.value = '';
       if (session.value && !authenticated) expire();
       try {
-        const options = await connection.command<{ emailVerification: boolean; passwordChange: boolean }>('getAuthOptions');
+        const options = await connection.command<{ emailVerification: boolean; emailAccountSettings?: boolean; passwordChange: boolean }>('getAuthOptions');
         if (socket !== connection) return;
         emailVerification.value = options.emailVerification;
+        emailAccountSettings.value = !!options.emailAccountSettings;
         passwordChange.value = options.passwordChange;
       } catch (err) {
         if (!(err instanceof CommandError)) throw err;
         emailVerification.value = false;
+        emailAccountSettings.value = false;
         passwordChange.value = false;
       }
       if (authenticated && session.value) {
@@ -200,10 +203,9 @@ export function useRoom() {
       feedback.value = mode === 'existing' ? '已绑定原邮箱账号' : '已开通邮箱登录';
     });
   }
-  function requestEmailCode(purpose: 'register' | 'link' | 'verify' | 'reset', email?: string) {
+  function requestEmailCode(purpose: 'register' | 'link' | 'verify' | 'reset' | 'changeEmail', email?: string) {
     return run(async connection => {
-      const result = await connection.command<{ message: string }>('requestEmailCode', { purpose, email });
-      feedback.value = result.message;
+      await connection.command('requestEmailCode', { purpose, email });
     }, 'requestEmailCode');
   }
   function verifyEmail(code: string) {
@@ -213,9 +215,18 @@ export function useRoom() {
       feedback.value = '邮箱已验证，可用于找回密码';
     }, 'verifyEmail');
   }
-  function changePassword(currentPassword: string, password: string) {
+  function changeEmail(email: string, currentPassword: string, code: string) {
     return run(async connection => {
-      await connection.command('changePassword', { currentPassword, password });
+      const token = session.value?.token;
+      const profile = await connection.command<AccountProfile>('changeEmail', { email, currentPassword, code });
+      if (!token || session.value?.token !== token) return;
+      saveSession({ ...profile, token });
+      feedback.value = '邮箱已更换，可用新邮箱登录和找回密码';
+    }, 'changeEmail');
+  }
+  function changePassword(currentPassword: string, password: string, code?: string) {
+    return run(async connection => {
+      await connection.command('changePassword', code === undefined ? { currentPassword, password } : { code, password });
       feedback.value = '密码已更新，其他设备需要重新登录';
     }, 'changePassword');
   }
@@ -307,8 +318,8 @@ export function useRoom() {
     });
   }
   return {
-    session, state, status, feedback, error, busy, pendingAction, emailVerification, passwordChange,
+    session, state, status, feedback, error, busy, pendingAction, emailVerification, emailAccountSettings, passwordChange,
     resume, pause, authenticate, authenticateWeChat, updateProfile, setAvatar, linkEmail, requestEmailCode,
-    verifyEmail, changePassword, resetPassword, enter, createRoom, action, logout, deleteAccount,
+    verifyEmail, changeEmail, changePassword, resetPassword, enter, createRoom, action, logout, deleteAccount,
   };
 }

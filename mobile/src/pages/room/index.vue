@@ -17,6 +17,7 @@ import type { Player } from '../../protocol';
 import { useVoice } from '../../voice';
 import LoginProfile from '../../components/LoginProfile.vue';
 import GuestLobby from '../../components/GuestLobby.vue';
+import MiniProgramVersion from '../../components/MiniProgramVersion.vue';
 
 const voice = useVoice();
 const voicePanel = ref(false);
@@ -24,9 +25,9 @@ const loginProfileOpen = ref(false);
 // #endif
 
 const {
-  session, state, status, feedback, error, busy, pendingAction, emailVerification, passwordChange,
+  session, state, status, feedback, error, busy, pendingAction, emailVerification, emailAccountSettings, passwordChange,
   resume, pause, authenticate, authenticateWeChat, updateProfile, setAvatar, linkEmail, requestEmailCode,
-  verifyEmail, changePassword, resetPassword, enter, createRoom, action, logout, deleteAccount,
+  verifyEmail, changeEmail, changePassword, resetPassword, enter, createRoom, action, logout, deleteAccount,
 } = useRoom();
 const email = ref('');
 const password = ref('');
@@ -291,6 +292,7 @@ async function sendAuthCode() {
 async function signIn() {
   if (!allowLogin()) return;
   if (!email.value.trim() || !password.value) { error.value = '请输入邮箱和密码'; return; }
+  if (authStage.value !== 'login' && password.value.length < 6) { error.value = '密码至少需要 6 位'; return; }
   if (needsEmailCode.value && !/^\d{6}$/.test(emailCode.value)) { error.value = '请输入 6 位邮箱验证码'; return; }
   if (authStage.value === 'reset') {
     if (password.value !== confirmPassword.value) { error.value = '两次密码不一致'; return; }
@@ -523,7 +525,7 @@ function tapSeat(target: number) {
             <text class="field-label">邮箱地址</text>
             <input v-model="email" class="field" type="text" aria-label="邮箱地址" maxlength="254" placeholder="you@example.com" />
           </view>
-          <EmailCodeField v-if="needsEmailCode" :key="authStage" v-model="emailCode" :disabled="unavailable"
+          <EmailCodeField v-if="needsEmailCode" :key="authStage" :purpose="authStage" :email="email" v-model="emailCode" :disabled="unavailable"
             :sending="pendingAction === 'requestEmailCode'" :request="sendAuthCode" />
           <view class="field-group">
             <text class="field-label">{{ authStage === 'reset' ? '新密码' : '密码' }}</text>
@@ -572,7 +574,7 @@ function tapSeat(target: number) {
     <template v-if="!state">
       <AccountSettings v-if="accountOpen && session" :account="session" :disabled="unavailable" :busy="busy"
         :error="error" :feedback="feedback" :update="updateProfile" :set-avatar="setAvatar" :link="linkEmail"
-        :email-verification="emailVerification" :password-change="passwordChange" :request-code="requestEmailCode"
+        :email-verification="emailVerification" :password-change="passwordChange" :email-account-settings="emailAccountSettings" :change-email="changeEmail" :request-code="requestEmailCode"
         :verify="verifyEmail" :change-password="changePassword" :sending-code="pendingAction === 'requestEmailCode'"
         @close="toggleAccount(false)" @clear-notice="clearNotice" @logout="logout" @delete="confirmDeletion" @policy="openPolicy" />
 
@@ -580,7 +582,10 @@ function tapSeat(target: number) {
         <view class="room-title home-title">
           <image class="home-art" src="/static/club-night.jpg" mode="aspectFill" />
           <view class="home-scrim" />
-          <view class="home-copy"><text class="heading">游戏房间</text><text class="subtle account">{{ session?.name || '游客 · 登录后可联机' }}</text></view>
+          <view class="home-copy">
+            <text class="heading">游戏房间</text>
+            <text class="subtle account">{{ session?.name || '游客 · 登录后可联机' }}</text>
+          </view>
           <button v-if="session" class="secondary compact account-entry" :disabled="busy" @tap="toggleAccount(true)">账号设置 <text aria-hidden="true">›</text></button>
           <button v-else class="secondary compact account-entry" @tap="guestRoom = false">返回首页</button>
         </view>
@@ -588,7 +593,7 @@ function tapSeat(target: number) {
           <button :class="{ active: homeTab === 'create' }" :aria-pressed="homeTab === 'create'" :disabled="busy" @tap="switchHomeTab('create')">创建房间</button>
           <button :class="{ active: homeTab === 'join' }" :aria-pressed="homeTab === 'join'" :disabled="busy" @tap="switchHomeTab('join')">加入房间</button>
         </view>
-        <view v-if="feedback || error" aria-live="polite" class="notice home-notice" :class="{ warning: error }">{{ error || feedback }}</view>
+        <view v-if="!accountOpen && (feedback || error)" aria-live="polite" class="notice home-notice" :class="{ warning: error }">{{ error || feedback }}</view>
         <RoomSetup v-show="homeTab === 'create'" :account-name="session?.name || ''" :disabled="!!session && unavailable" :guest="!session" :busy="busy" @create="submitRoom" />
         <view v-if="homeTab === 'join'" class="panel stack join-panel">
           <view class="field-group join-code">
@@ -608,6 +613,9 @@ function tapSeat(target: number) {
           </view>
           <!-- #endif -->
         </view>
+        <!-- #ifdef MP-WEIXIN -->
+        <view class="home-version"><MiniProgramVersion /></view>
+        <!-- #endif -->
       </view>
     </template>
 
@@ -815,6 +823,9 @@ function tapSeat(target: number) {
 .subtle { color: var(--ww-muted); font-size: 12px; }
 .account { display: block; margin-top: 5px; overflow-wrap: anywhere; }
 .home-copy { min-width: 0; }
+/* #ifdef MP-WEIXIN */
+.home-version { margin-top: var(--ww-space-3); text-align: center; }
+/* #endif */
 .account-entry { flex: none; }
 .auth-screen { position: relative; }
 .login-screen, .login-layout { display: flex; flex-direction: column; }

@@ -33,6 +33,8 @@ npm run dev
 | Android 与 iOS | `npm run build:app` | 生成 `dist/build/app` 资源。在 HBuilderX 导入此 CLI 工程，使用项目的 DCloud AppID 调试和打包，正式分发使用各平台的签名配置。 |
 | 浏览器预览 | `npm run build:h5` | 静态托管 `dist/build/h5`。 |
 
+微信正式版显示微信公众平台的发布版本号，开发版和体验版显示 `mobile/package.json` 的版本号。每次发布新版前，在 `mobile` 目录执行 `npm version patch --no-git-tag-version` 更新构建版本，上传时填写同一个版本号。
+
 微信公众平台的资料图标可使用 [144 × 144 PNG](./assets/wechat-icon-144.png)，[512 × 512 PNG](./assets/wechat-icon.png) 可用于高分辨率展示。小程序内页眉使用同一枚月狼标志。
 
 ## 微信快速登录
