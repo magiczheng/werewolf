@@ -2,7 +2,8 @@ import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { transaction } from './db.js';
 
 const MINUTE = 60_000;
-const TTL = 10 * MINUTE;
+const CODE_TTL_MINUTES = 10;
+const TTL = CODE_TTL_MINUTES * MINUTE;
 const MAX_FAILURES = 5;
 const INVALID_CODE = { error: '验证码无效或已过期，请检查后重试' };
 const ADDRESS_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -25,9 +26,61 @@ export function resendConfig(env = process.env) {
   return { apiKey, from };
 }
 
+function verificationMessage(purpose, code) {
+  if (!Object.hasOwn(PURPOSES, purpose) || typeof code !== 'string' || !/^\d{6}$/.test(code)) {
+    throw new TypeError('Invalid verification email');
+  }
+  const action = PURPOSES[purpose];
+  const title = `${action}验证码`;
+  const expiration = `验证码在 ${CODE_TTL_MINUTES} 分钟内有效。`;
+  const notice = '请勿分享验证码。如非本人操作，请忽略此邮件。';
+  const text = `月夜俱乐部\n\n你的${title}为 ${code}。\n${expiration}\n\n${notice}`;
+  const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>${title} | 月夜俱乐部</title>
+</head>
+<body style="margin:0;padding:0;background:#eef2eb">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">请在 ${CODE_TTL_MINUTES} 分钟内完成${action}。</div>
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" bgcolor="#eef2eb">
+    <tr>
+      <td align="center" style="padding:28px 12px">
+        <!--[if mso]><table role="presentation" cellpadding="0" cellspacing="0" width="480"><tr><td><![endif]-->
+        <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:480px;border:1px solid #d5ded3;border-radius:16px;border-spacing:0">
+          <tr>
+            <td bgcolor="#152d24" style="padding:18px 24px;border-radius:15px 15px 0 0;color:#f5e5be;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif;font-size:16px;font-weight:700;line-height:1.5">
+              <span aria-hidden="true" style="color:#e0bd78;font-size:20px">☾</span>&nbsp; 月夜俱乐部
+            </td>
+          </tr>
+          <tr>
+            <td bgcolor="#ffffff" style="padding:26px 24px;border-radius:0 0 15px 15px;color:#182c23;font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif">
+              <h1 style="margin:0 0 8px;font-size:24px;font-weight:700;line-height:1.35">${title}</h1>
+              <p style="margin:0 0 19px;color:#43554c;font-size:15px;line-height:1.65">请在页面中输入下方验证码。</p>
+              <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
+                <tr>
+                  <td align="center" bgcolor="#f4f6ef" style="padding:17px 12px;border:1px solid #d6e0d2;border-radius:12px;color:#1a3529">
+                    <span style="font-family:Menlo,Consolas,monospace;font-size:36px;font-weight:700;line-height:1.25;letter-spacing:0.15em;white-space:nowrap">${code}</span>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:12px 0 20px;color:#43554c;font-size:14px;line-height:1.6">验证码在 <strong>${CODE_TTL_MINUTES} 分钟</strong>内有效。</p>
+              <p style="margin:0;padding-top:15px;border-top:1px solid #dfe6dd;color:#526159;font-size:13px;line-height:1.65">${notice}</p>
+            </td>
+          </tr>
+        </table>
+        <!--[if mso]></td></tr></table><![endif]-->
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+  return { subject: `月夜俱乐部 · ${title}`, text, html };
+}
+
 export function createResendSender({ apiKey, from }, fetchEmail = fetch) {
   return async ({ email, purpose, code, id }) => {
-    const action = PURPOSES[purpose];
     const response = await fetchEmail('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
@@ -37,8 +90,7 @@ export function createResendSender({ apiKey, from }, fetchEmail = fetch) {
       },
       body: JSON.stringify({
         from, to: [email],
-        subject: `月夜俱乐部 · ${action}验证码`,
-        text: `你的${action}验证码为 ${code}，10 分钟内有效。请勿向他人透露验证码。如果这不是你的操作，可以忽略这封邮件。`,
+        ...verificationMessage(purpose, code),
       }),
       signal: AbortSignal.timeout(5000),
     });

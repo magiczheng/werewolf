@@ -28,23 +28,33 @@ async function fixture(t) {
   return { auth, db, sent, delivery };
 }
 
-test('Resend 请求携带独立的幂等键和验证码邮件，配置不完整时拒绝启用', async () => {
+test('Resend 的各用途验证码邮件同时提供 HTML 和纯文本，配置不完整时拒绝启用', async () => {
   assert.equal(resendConfig({}), null);
   assert.throws(() => resendConfig({ RESEND_API_KEY: 'fake' }), /RESEND_FROM/);
   const config = resendConfig({ RESEND_API_KEY: 'fake', RESEND_FROM: '月夜俱乐部 <from@example.test>' });
+  const messages = [];
   const send = createResendSender(config, async (url, request) => {
     assert.equal(url, 'https://api.resend.com/emails');
     assert.equal(request.method, 'POST');
     assert.equal(request.headers.Authorization, 'Bearer fake');
-    assert.equal(request.headers['Idempotency-Key'], 'send-id');
     const body = JSON.parse(request.body);
     assert.equal(body.from, config.from);
     assert.deepEqual(body.to, [email]);
-    assert.match(body.subject, /注册账号/);
-    assert.match(body.text, /012345/);
+    messages.push({ body, id: request.headers['Idempotency-Key'] });
     return new Response(null, { status: 202 });
   });
-  await send({ email, purpose: 'register', code: '012345', id: 'send-id' });
+  for (const [purpose, action] of Object.entries({ register: '注册账号', link: '绑定邮箱', verify: '验证邮箱', reset: '找回密码' })) {
+    await send({ email, purpose, code: '012345', id: 'send-' + purpose });
+    const { body, id } = messages.at(-1);
+    assert.equal(id, 'send-' + purpose);
+    assert.equal(body.subject, `月夜俱乐部 · ${action}验证码`);
+    assert.match(body.text, /012345.*\n验证码在 10 分钟内有效/);
+    assert.match(body.html, new RegExp(`<h1[^>]*>${action}验证码</h1>`));
+    assert.match(body.html, /<span[^>]*>012345<\/span>/);
+    assert.match(body.html, /<strong>10 分钟<\/strong>/);
+  }
+  await assert.rejects(send({ email, purpose: 'register', code: '<img>', id: 'invalid' }), /Invalid verification email/);
+  assert.equal(messages.length, 4);
 });
 
 test('注册验证码只能发送一次，五次失败后锁定，过期后可重发并原子完成注册', async t => {
